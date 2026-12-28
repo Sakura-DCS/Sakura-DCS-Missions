@@ -180,6 +180,7 @@ do
         if s.held then lines[#lines+1] = "航线水域检查未通过，已下令停船。" end
         if side == blue then
             lines[#lines+1] = "TACAN 74X STN（T/R）  |  ICLS 11"
+            lines[#lines+1]="Link 4A 331.000 MHz  |  ACLS 自动着舰"
             lines[#lines+1] = "F/A-18C 可在 UFC 设 TCN 和 ILS，并在 HSI 选择相应导航。"
         else
             lines[#lines+1] = "Su-33 在返航或着陆模式选择库兹涅佐夫号，按 HUD 引导进场。"

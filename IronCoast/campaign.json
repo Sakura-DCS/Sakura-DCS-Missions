@@ -3,7 +3,9 @@
   "script": "l10n/DEFAULT/Coastline.lua",
   "modules": [
     "SiteLayout",
+    "AirTasking",
     "AirOps",
+    "AirLoads",
     "Patrol",
     "Runway",
     "Awacs",

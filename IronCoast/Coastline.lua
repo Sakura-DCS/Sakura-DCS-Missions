@@ -1,29 +1,6 @@
 -- Blue cooperative campaign against AI defenders.
 local BLUE, RED = coalition.side.BLUE, coalition.side.RED
 local act = trigger.action
-local menuTitle = MissionTitle .. " · 战况与支援"
-local directory = {
-    {"第比利斯与西线",29,30,31,25,23,24,22},
-    {"沿海与北高加索",20,21,18,32,28,27,26},
-    {"西北部",16,19,13,15,17,14,12},
-}
-local function airportCard(a)
-    local base = Airbase.getByName(a.name)
-    local position = "F10 MAP"
-    if base and coord and coord.LOtoLL then
-        local lat, lon = coord.LOtoLL(base:getPoint())
-        local function ddm(v)
-            local minutes = math.floor(v*60000+0.5)
-            return math.floor(minutes/60000), (minutes%60000)/1000
-        end
-        local n, nm = ddm(lat)
-        local e, em = ddm(lon)
-        position = string.format("N %02d°%06.3f'  E %03d°%06.3f'", n,nm,e,em)
-    end
-    return table.concat({a.icao .. "  " .. a.zh .. "  /  " .. a.name,
-        position, "TACAN  " .. (a.tacan ~= "" and a.tacan or "—") ..
-        "     VOR  " .. (a.vor ~= "" and a.vor or "—")}, "\n")
-end
 local radius, alertRadius, holdSeconds, step = 6000, 25000, 60, 5
 local redTypes = {"BMP-2","Ural-4320-31","BTR-80","T-72B","BRDM-2","BMP-2","Ural-4320-31"}
 local aaTypes = {
@@ -36,12 +13,13 @@ for i,id in ipairs(FieldOrder) do
     fields[i] = {id=id, name=a.name, label=a.zh, owner=FieldConfig[id].owner=="BLUE" and BLUE or RED}
 end
 local winner
+local runwayHP, hangarHP = 1200, 250
 local repairTime = 15 * 60
 local homeFlags = {[29]="COASTLINE_TBILISI_CLOSED", [12]="COASTLINE_ANAPA_CLOSED"}
 -- Keep telemetry out of chat and off the players' HUDs. Zero means no data.
 local function availableSlots(s)
     if s.owner ~= BLUE or s.closed then return 0 end
-    return math.max(0, s.capacity - Patrol.count(s) - s.players)
+    return math.max(0, s.capacity - Patrol.count(s) - Patrol.extra(s) - s.players)
 end
 local function syncAirfields()
     for _,s in ipairs(fields) do
@@ -59,18 +37,34 @@ local function notice(text)
     for _, side in ipairs({BLUE, RED}) do act.outTextForCoalition(side, text, 10, false) end
 end
 
-local function onHit(site)
-    local wasClosed = site.closed
+local function onHit(site, damage)
+    local now = timer.getTime()
+    if site.reopen and now >= site.reopen then
+        site.runway, site.closed = runwayHP, false
+        if homeFlags[site.id] then act.setUserFlag(homeFlags[site.id], 0) end
+    end
+    site.attacked, site.reopen = true, now + repairTime
+    site.runway = math.max(0, site.runway - damage)
+    env.info("[IronCoast] "..site.name.." runway HP="..site.runway)
+    if site.runway == 0 and not site.closed then
+        site.closed = true
+        if homeFlags[site.id] then act.setUserFlag(homeFlags[site.id], 1) end
+        notice(site.label .. "跑道关闭。暂停起飞，最后一次有效命中 15 分钟后修复。")
+    end
+    syncAirfields()
+end
+
+local function onHangar(site, h, damage)
     site.attacked = true
-    site.closed, site.reopen = true, timer.getTime() + repairTime
-    if homeFlags[site.id] then
-        act.setUserFlag(homeFlags[site.id], 1)
-    end
-    if not wasClosed then
-        syncAirfields()
-        notice(site.label .. "跑道关闭。暂停起飞，最后一次命中 15 分钟后修复。")
-        env.info("[Coastline] runway closed " .. site.name)
-    end
+    h.hp = math.max(0, h.hp - damage)
+    env.info("[IronCoast] "..h.name.." HP="..h.hp)
+    if h.hp > 0 then return end
+    h.lost = true
+    if h.seen then site.capacity = math.max(0, site.capacity - 1) end
+    syncAirfields()
+    notice(site.label .. "一座机库失效。本场玩家与 AI 合计上限降至 " .. site.capacity .. " 架。")
+    local obj = StaticObject.getByName(h.name)
+    if obj and obj:isExist() and obj:getLife() > 0 then obj:destroy() end
 end
 
 local function rebuildHangar(site, hangar)
@@ -81,45 +75,53 @@ local function rebuildHangar(site, hangar)
     local old = StaticObject.getByName(hangar.name)
     if old and old:isExist() then
         if old:getLife() > 0 then return old end
-        hangar.lost = true
         return nil
     end
     return coalition.addStaticObject(nation, data)
 end
 
 local function infrastructure(site, now)
-    if site.closed and now >= site.reopen then
-        site.closed = false
+    if site.reopen and now >= site.reopen then
+        local closed = site.closed
+        site.runway, site.closed, site.reopen = runwayHP, false, nil
         if homeFlags[site.id] then
             act.setUserFlag(homeFlags[site.id], 0)
         end
-        notice(site.label .. "跑道已修复。")
+        if closed then notice(site.label .. "跑道已修复。") end
         env.info("[Coastline] runway repaired " .. site.name)
     end
     local capacity = 0
-    for _, hangar in ipairs(site.hangars) do
+    for i, hangar in ipairs(site.hangars) do
         if not hangar.lost then
+            -- DCS can destroy the visual model before the campaign HP runs out.
+            -- Preserve the same logical hangar, HP and slot across model changes.
+            local current = StaticObject.getByName(hangar.name)
+            if hangar.seen and not hangar.rebuild and
+               (not current or not current:isExist() or current:getLife() <= 0) then
+                local data = HangarTemplates[hangar.name]
+                local ok, point = pcall(site.position, 20 + i)
+                if not ok then
+                    env.warning("[IronCoast] no free replacement position for "..hangar.name)
+                    point = {data.x, data.y}
+                end
+                HangarTemplates[hangar.name] = nil
+                hangar.models = (hangar.models or 0) + 1
+                hangar.name = "Hangar-"..site.id.."-"..i.."-"..site.generation.."-m"..hangar.models
+                data.name, data.x, data.y = hangar.name, point[1], point[2]
+                HangarTemplates[hangar.name] = data
+                hangar.rebuild = now
+            end
             if hangar.rebuild and now >= hangar.rebuild then
                 local ok, obj = pcall(rebuildHangar, site, hangar)
                 if ok and obj then
-                    hangar.rebuild = nil
+                    hangar.rebuild, hangar.seen = nil, true
                 else
                     hangar.rebuild = now + 15
                     env.warning("[Coastline] retry rebuild " .. hangar.name .. " " .. tostring(obj))
                 end
             end
-            local obj = not hangar.rebuild and StaticObject.getByName(hangar.name)
-            if obj and obj:isExist() and obj:getLife() > 0 then
-                hangar.seen = true
-                capacity = capacity + 1
-            elseif hangar.seen then
-                hangar.lost, site.attacked = true, true
-                env.info("[Coastline] hangar lost " .. hangar.name)
-            end
+            if hangar.seen then capacity = capacity + 1 end
         end
-    end
-    if capacity < site.capacity then
-        notice(site.label .. "机库受损。本场玩家与 AI 合计上限降至 " .. capacity .. " 架。")
     end
     site.capacity = capacity
 end
@@ -127,7 +129,7 @@ end
 -- Never reuse a dead object's name or its footprint. Re-flag only intact
 -- hangars in place. The original ruins stay outside the active roster.
 local function refreshFacilities(site, now)
-    site.closed, site.reopen, site.capacity = false, nil, 0
+    site.closed, site.reopen, site.capacity, site.runway = false, nil, 0, runwayHP
     if homeFlags[site.id] then act.setUserFlag(homeFlags[site.id], 0) end
     for i, h in ipairs(site.hangars) do
         local old = StaticObject.getByName(h.name)
@@ -139,10 +141,10 @@ local function refreshFacilities(site, now)
             template.x, template.y = point[1], point[2]
         end
         HangarTemplates[h.name] = nil
-        h.name = h.name .. "-Blue"
+        h.name = "Hangar-" .. site.id .. "-" .. i .. "-" .. site.generation
         template.name = h.name
         HangarTemplates[h.name] = template
-        h.seen, h.lost, h.rebuild = false, false, now
+        h.seen, h.lost, h.rebuild, h.hp = false, false, now, hangarHP
     end
     infrastructure(site, now)
 end
@@ -237,7 +239,7 @@ local function countPlayers()
             flight.denied = "请选择己方作战机场。"
         elseif s.closed then
             flight.denied = s.label .. "跑道关闭。"
-        elseif s.players + Patrol.count(s) >= s.capacity then
+        elseif s.players + Patrol.count(s) + Patrol.extra(s) >= s.capacity then
             flight.denied = s.label .. "出动名额已满。"
         else
             s.players = s.players + 1
@@ -262,155 +264,16 @@ function IronCoastPlayers(id, side)
     return -1
 end
 
-local function fieldReport()
-    local lines = {"蓝方机场状态  |  玩家与巡逻机共用机库"}
-    for _,s in ipairs(fields) do
-        if s.owner == BLUE then
-            local state = s.closed and ("关闭，剩 " .. math.max(0, math.ceil(s.reopen - timer.getTime())) .. " 秒") or "开放"
-            lines[#lines+1] = s.label .. "  |  机库" .. s.capacity .. " 玩家" .. s.players ..
-                " 巡逻" .. Patrol.count(s) .. " 可出动" .. availableSlots(s) .. " 防空" .. s.aaCount ..
-                (s.convoy and " 进驻" .. s.convoy.arrived or "") .. " " .. state
-        end
-    end
-    return table.concat(lines, "\n")
-end
-
 local function setOwner(field, side)
     field:autoCapture(false)
     field:setCoalition(side)
 end
 
-local function controlReport(side, showAI)
-    local rows = {showAI and "己方巡逻与警戒" or "己方塔台  |  VHF / UHF MHz AM  ·  跑道由原生 ATC 指定"}
-    for _, site in ipairs(fields) do
-        if site.owner == side then
-            local a = AirfieldData[site.id]
-            if showAI then
-                rows[#rows+1] = site.label .. "  " .. Patrol.status(site) .. "  |  " .. Ground.report(site)
-            else
-                local nav = a.tacan ~= "" and ("TCN " .. a.tacan) or ("NDB " .. a.ndb)
-                rows[#rows+1] = site.label .. "  " .. a.vhf .. " / " .. a.uhf .. "  " .. nav ..
-                    (site.closed and "  [封场]" or "")
-            end
-        end
-    end
-    if not showAI then
-        rows[#rows+1] = "调至可用频段 → 无线电 ATC → 机场 → Inbound。接受指令后按提示报告五边或复飞。"
-        rows[#rows+1] = "机场资料以 DCS 原版地图和航图为准。战役封场限制优先于原生 ATC。"
-    end
-    return table.concat(rows, "\n")
-end
-
-local function weatherReport()
-    local sec = math.floor((Scenario.start + timer.getTime()) % 86400)
-    return string.format("本局时钟 %02d:%02d:%02d  |  %s\n%s\n%s", math.floor(sec/3600),
-        math.floor(sec/60)%60, sec%60, Scenario.clock, Scenario.summary, Scenario.note)
-end
-
-local function progress()
-    local owned, rows = 0, {}
-    local now = timer.getTime()
-    for _, site in ipairs(fields) do
-        if site.owner == BLUE then
-            owned = owned + 1
-        elseif site.nearby and site.nearby > 0 then
-            local state
-            if site.holdStart then
-                state = "占领中  " .. math.min(holdSeconds, math.floor(now-site.holdStart)) .. "/" .. holdSeconds .. " 秒"
-            elseif not site.halt then
-                state = "地面守军尚未清除"
-            elseif Patrol.count(site) > 0 then
-                state = "仍有本场巡逻机"
-            else
-                state = "已清场，进入 6 公里范围即可开始占领"
-            end
-            rows[#rows+1] = site.label .. "  |  " .. state
-        end
-    end
-    table.insert(rows, 1, "蓝方机场 " .. owned .. "/" .. #fields .. "  |  可同时争夺多座机场")
-    if #rows == 1 then
-        rows[2] = owned == #fields and "全部机场已占领。" or "靠近任意红方机场 25 公里内可查看进展。"
-    end
-    return table.concat(rows, "\n")
-end
-
-local flights = {}
-local function send(f, msg)
-    act.outTextForGroup(f.id, MissionTitle .. "  |  " .. msg, 14, false)
-end
-
-local function command(arg)
-    local f, key = arg.flight, arg.key
-    -- A stale radio callback must never control the next occupant of the same slot.
-    if flights[f.id] ~= f or not f.plane:isExist() or f.plane:getPlayerName() ~= f.pilot then return end
-    if key == "progress" then return send(f, progress()) end
-    if key == "fields" then return send(f, fieldReport()) end
-    if key == "convoys" then return send(f, Convoy.report(BLUE)) end
-    if key == "tanker" then return send(f, Awacs.tankers(BLUE)) end
-    if key == "awacs" then return send(f, Awacs.report(BLUE)) end
-    if key == "carrier" then return send(f, Carrier.report(BLUE)) end
-    if key == "atc" then return send(f, controlReport(BLUE, false)) end
-    if key == "ai" then return send(f, controlReport(BLUE, true)) end
-    if type(key) == "string" and key:sub(1,3) == "ad:" then
-        return send(f, airportCard(AirfieldData[tonumber(key:sub(4))]))
-    end
-    if key == "wx" then return send(f, weatherReport()) end
-end
-
-local function addMenu(f)
-    local root = missionCommands.addSubMenuForGroup(f.id, menuTitle)
-    f.menu = root
-    local function add(path, text, key)
-        missionCommands.addCommandForGroup(f.id, text, path, command, {flight=f, key=key})
-    end
-    add(root, "占领进度", "progress")
-    add(root, "机场状态", "fields")
-    local list = missionCommands.addSubMenuForGroup(f.id, "机场资料", root)
-    for _, section in ipairs(directory) do
-        local page = missionCommands.addSubMenuForGroup(f.id, section[1], list)
-        for i = 2, #section do
-            local a = AirfieldData[section[i]]
-            add(page, a.icao .. " " .. a.zh, "ad:" .. a.id)
-        end
-    end
-    add(root, "驻军车队", "convoys")
-    local nav = missionCommands.addSubMenuForGroup(f.id, "飞行管制与导航", root)
-    add(nav, "预警机", "awacs")
-    add(nav, "空中加油与轮换", "tanker")
-    add(nav, "航母", "carrier")
-    add(nav, "机场管制", "atc")
-    add(nav, "巡逻状态", "ai")
-    add(nav, "天气与时间", "wx")
-end
-
--- One sample per live, admitted aircraft. Crew share a menu but never
--- count as extra players or extra aircraft in the capture area.
+-- launches is keyed by aircraft ID, so additional crew do not count twice.
 local function samplePlayers()
-    local points, seen = {}, {}
-    for unitId, flight in pairs(launches) do
-        if not flight.denied then
-            local u = flight.plane
-            points[#points+1] = u:getPoint()
-            local group = u:getGroup()
-            local id = group and group:getID()
-            if id and not seen[id] then
-                seen[id] = true
-                local f = flights[id]
-                if not f or f.pilot ~= flight.pilot or f.unitId ~= unitId then
-                    if f and f.menu then missionCommands.removeItemForGroup(id, f.menu) end
-                    f = {id=id, pilot=flight.pilot, unitId=unitId, plane=u}
-                    flights[id] = f
-                    addMenu(f)
-                end
-                f.plane = u
-            end
-        end
-    end
-    for id, f in pairs(flights) do
-        if not seen[id] then
-            if f.menu then missionCommands.removeItemForGroup(id, f.menu) end
-            flights[id] = nil
-        end
+    local points={}
+    for _,flight in pairs(launches) do
+        if not flight.denied then points[#points+1]=flight.plane:getPoint() end
     end
     return points
 end
@@ -452,13 +315,16 @@ local function capture(site, now)
     site.owner, site.halt, site.attacked = BLUE, false, nil
     site.guards, site.guardCount, site.nearby, site.holdStart = nil, nil, nil, nil
     -- The departing side's turnaround timer must not delay the new patrol.
-    site.patrol, site.nextLaunch, site.nextParkingLog = nil, now, nil
+    Patrol.retire(site)
+    site.nextLaunch, site.nextParkingLog = now, nil
     site.players = 0
+    site.generation = site.generation + 1
     refreshFacilities(site, now)
     deployAA(site, site.replacements.aa)
     updateAA(site)
     Convoy.replace(site)
     act.setUserFlag(1000+site.id, BLUE)
+    Patrol.plan()
     Patrol.update(site, now)
     env.info("[Coastline] " .. site.name .. " captured by blue hangars=" .. site.capacity ..
         " defenses=" .. site.aaCount .. " patrol=" .. Patrol.count(site))
@@ -487,12 +353,13 @@ for _, site in ipairs(fields) do
     site.name = site.base:getName()
     setOwner(site.base, site.owner)
     SiteLayout.prepare(site, FieldConfig[site.id], HangarTemplates)
+    site.generation, site.runway = 0, runwayHP
     site.hangars = {}
     site.capacity, site.players = 0, 0
     deployAA(site)
     if homeFlags[site.id] then act.setUserFlag(homeFlags[site.id], 0) end
     for i=1,FieldConfig[site.id].hangars do
-        site.hangars[i] = {name="Hangar-" .. site.id .. "-" .. i, rebuild=0}
+        site.hangars[i] = {name="Hangar-" .. site.id .. "-" .. i, rebuild=0, hp=hangarHP}
     end
 end
 world.addEventHandler({onEvent=function(_, event)
@@ -500,11 +367,11 @@ world.addEventHandler({onEvent=function(_, event)
         launches[event.initiator:getID()] = nil
     end
 end})
-Runway.init(fields, onHit)
+Runway.init(fields, HangarTemplates, onHit, onHangar)
 Carrier.init()
 AirOps.init(fields)
 Patrol.init(fields)
-Awacs.init()
+Awacs.init(fields)
 Convoy.init(fields, living, radius)
 local nextReport = 0
 local function tick(now)
@@ -517,7 +384,7 @@ local function tick(now)
     for _, site in ipairs(fields) do
         infrastructure(site, now)
         updateAA(site)
-        Convoy.update(site, now, winner)
+        Convoy.update(site, now)
         -- Ground losses stop replacement flights before the launch check.
         local inside = site.owner == RED and updateDefenders(site, points)
         Patrol.update(site, now)
@@ -534,8 +401,10 @@ local function tick(now)
             " support(total/air/station) AWACS=" .. Awacs.count(true) .. " tanker=" .. Awacs.count(false) ..
             " t=" .. math.floor(now))
         env.info("[Coastline] carriers "..Carrier.summary())
+        env.info("[IronAir] BLUE "..Patrol.report(BLUE).." RED "..Patrol.report(RED))
         nextReport=now+(now<1200 and 60 or 300)
     end
+    Patrol.sorties(now)
     syncAirfields()
     Convoy.dispatchPending(now)
     if not winner and redFields == 0 then

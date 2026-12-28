@@ -57,6 +57,7 @@ do
         end
         spec.aa, site.positions = {}, {}
         for i=1,3 do spec.aa[i]=position(spec.hangars+i) end
+        site.position = position
         if spec.owner=="RED" then
             for i=2,8 do site.positions[i]=position(spec.hangars+2+i) end
             -- Reserve distinct positions so the new garrison never spawns

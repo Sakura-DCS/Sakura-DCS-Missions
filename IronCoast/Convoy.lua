@@ -134,9 +134,6 @@ do
         return true
     end
 
-    local function unmark(c)
-        if c.shown then act.removeMark(c.mark); c.shown = nil end
-    end
 
     -- A relief column still on the road when its destination falls withdraws.
     -- Do not destroy the group or replace killed vehicles.
@@ -162,11 +159,10 @@ do
         local old = site.convoy
         if old then
             if old.side == site.owner then return end
-            unmark(old)
             local ok, err = pcall(withdraw, old)
             if not ok then env.warning("[Coastline] convoy withdrawal "..tostring(err)) end
         end
-        site.convoy = {side=site.owner, mark=10000+site.id*10, members={}, count=0, arrived=0, retry=0}
+        site.convoy = {side=site.owner, members={}, count=0, arrived=0, retry=0}
     end
 
     function Convoy.dispatchPending(now)
@@ -219,12 +215,10 @@ do
 
     -- Only the original, surviving vehicles inside the capture zone defend it.
     -- They remain in their DCS group and keep their damage and ammunition.
-    local function track(site, c, now, finished)
+    local function track(site, c, now)
         local center = point(site.base:getPoint())
         local count, inside, lead, front = 0, 0, nil, nil
         local damaged, atEnd = 0, true
-        local refresh = not c.nextMark or now >= c.nextMark
-        if refresh then c.nextMark = now+30 end
         for _, v in ipairs(c.members) do
             local u = living(v.name)
             if u then
@@ -262,19 +256,11 @@ do
         c.stationed = count > 0 and count == inside and atEnd
         if front then progress(site, c, now, front) end
         if Ground then Ground.column(c, now) end
-        if finished or not lead then unmark(c) end
-        if not lead then return end
-        if not finished and (refresh or not c.shown) then
-            unmark(c)
-            act.markToCoalition(c.mark, "驻军车队 → " .. site.label .. "  在途 " .. (count-inside) .. " 辆",
-                lead, c.side, true)
-            c.shown = true
-        end
     end
 
-    function Convoy.update(site, now, finished)
+    function Convoy.update(site, now)
         local c = site.convoy
-        if c and c.started and c.count > 0 then track(site, c, now, finished) end
+        if c and c.started and c.count > 0 then track(site, c, now) end
     end
 
     function Convoy.report(side)

@@ -40,8 +40,7 @@ local difficulty={map=true}
 for k,v in pairs(rules) do if k~="accidental_failures" then difficulty[k]=v end end
 local options={difficulty=difficulty,miscellaneous={accidental_failures=rules.accidental_failures}}
 local brief=data.brief
-brief.DictKey_descriptionText_2=brief.DictKey_descriptionText_2.."\n\n五、空中支援\n双方各一架预警机、一架软管和一架硬管加油机开局同时冷启动，按塔台顺序滑行起飞。各机场双机巡逻也从停机坪出发。F10 使用战争迷雾，只显示友军与已探测的敌军。蓝方加油区内，软管 6096 米、硬管 7315 米，分别轮换。蓝方软管 253 MHz AM / TACAN 41Y，硬管 254 MHz AM / TACAN 42Y。各机型使用 DCS 原版膝板。简易通信开启，单机时隐藏空的编队和僚机项。请在 F10 飞行管制与导航中确认值班机、航线中心和余油。"
-brief.DictKey_descriptionText_2=brief.DictKey_descriptionText_2.."\n\n六、本局天气与时间\n"..
+brief.DictKey_descriptionText_2=brief.DictKey_descriptionText_2.."\n\n五、本局天气与时间\n"..
     table.concat({scenario.clock,scenario.summary,scenario.note},"\n")
 local info={}
 for _,k in ipairs({"start","clock","log","summary","note"}) do info[k]=scenario[k] end

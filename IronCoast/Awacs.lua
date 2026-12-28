@@ -1,9 +1,8 @@
--- One rear support area per coalition. The two refuelling corridors
--- have distinct horizontal sectors, height blocks and radios.
+-- AWACS follow the front. Tankers keep their published corridors.
 local Awacs = {}
 do
     local BLUE,RED=coalition.side.BLUE,coalition.side.RED
-    local tracks,serial={},0
+    local tracks,serial,fields={},0,{}
     local opt,val=AirOps.id,AirOps.value
     local function track(side,role,kind,call,mhz,x,y,alt,speed,fuel,channel,ident)
         local t={side=side,role=role,kind=kind,call=call,mhz=mhz,x=x,y=y,alt=alt,
@@ -27,10 +26,75 @@ do
         local c=callsign(t,i)
         return type(c)=="table" and c.name or tostring(c)
     end
+    -- Prefer the sector under attack, otherwise the closest opposing fields.
+    -- Use campaign events only, never the positions of undetected aircraft.
+    local function front()
+        local blue,red,best=nil,nil,math.huge
+        for _,r in ipairs(fields) do
+            if r.owner==RED then
+                for _,b in ipairs(fields) do
+                    if b.owner==BLUE then
+                        local score=AirOps.distance(b.base:getPoint(),r.base:getPoint())
+                        if (r.nearby or 0)>0 then score=score-250000 end
+                        if r.holdStart then score=score-100000 end
+                        if score<best then blue,red,best=b,r,score end
+                    end
+                end
+            end
+        end
+        return blue,red
+    end
+    local function clearance(t,x,z)
+        local d=math.huge
+        for _,s in ipairs(fields) do
+            if s.owner~=t.side then
+                d=math.min(d,AirOps.distance({x=x,z=z},s.base:getPoint()))
+            end
+        end
+        return d
+    end
+    local function plan(t,now)
+        if now<(t.review or 0) then return end
+        t.review=now+30
+        local b,r=front()
+        if not b then return end
+        local own,enemy=b,r
+        if t.side==RED then own,enemy=r,b end
+        local safe=clearance(t,t.x,t.y)>=155000
+        if t.own==own and t.enemy==enemy and safe then return end
+        local p,q=own.base:getPoint(),enemy.base:getPoint()
+        local bearing=math.atan2(p.z-q.z,p.x-q.x)
+        local best,x,z,dx,dz=math.huge
+        -- Search behind the friendly field. Allow 29 km for either leg
+        -- plus room for turns, even when a second enemy field flanks it.
+        for i=-6,6 do
+            local a=bearing+i*math.pi/12
+            local u,v=math.cos(a),math.sin(a)
+            for depth=35000,175000,20000 do
+                local cx,cz=p.x+depth*u,p.z+depth*v
+                local range=AirOps.distance({x=cx,z=cz},q)
+                local score=math.abs(range-215000)+math.abs(i)*6500+depth*0.15
+                    +8*math.max(0,165000-clearance(t,cx,cz))
+                if score<best then best,x,z,dx,dz=score,cx,cz,-v,u end
+            end
+        end
+        local shift=math.sqrt((x-t.x)^2+(z-t.y)^2)
+        if t.version then
+            if safe and now<t.nextMove then return end
+            if shift<20000 and math.abs(dx*t.dx+dz*t.dz)>0.94 then
+                t.own,t.enemy=own,enemy
+                return
+            end
+        end
+        t.own,t.enemy,t.x,t.y,t.dx,t.dz=own,enemy,x,z,dx,dz
+        t.version,t.nextMove=(t.version or 0)+1,now+180
+        AirOps.log(string.format("%s orbit %s / %s x=%.0f z=%.0f",t.kind,own.name,enemy.name,x,z))
+    end
     local function legs(t,alt)
         local wind=atmosphere.getWind({x=t.x,y=alt,z=t.y})
-        local leg=wind.z>0 and -29000 or 29000
-        return {x=t.x,y=t.y-leg},{x=t.x,y=t.y+leg}
+        local dx,dz=t.dx or 0,t.dz or 1
+        local leg=wind.x*dx+wind.z*dz>0 and -29000 or 29000
+        return {x=t.x-leg*dx,y=t.y-leg*dz},{x=t.x+leg*dx,y=t.y+leg*dz}
     end
     local function orbit(t,alt,order)
         local a,b=legs(t,alt)
@@ -57,9 +121,7 @@ do
         tasks[#tasks+1]=orbit(t,t.alt,#tasks+1)
         return {id="ComboTask",params={tasks=tasks}}
     end
-    local function launch(t,slot,now,opening)
-        slot.ready=now+25
-        local base=AirOps.home(t.side)
+    local function launchFrom(t,slot,now,opening,base)
         if not AirOps.available(base,t.side) then return end
         local nation=t.side==BLUE and country.id.USA or country.id.RUSSIA
         if t.side==RED and t.kind=="KC-135" then nation=country.id.CJTF_RED or 81 end
@@ -90,13 +152,42 @@ do
         slot.flight=AirOps.launch(base,t.side,nation,data,true,now,start)
         if slot.flight then
             slot.flight.alt=alt
+            slot.flight.version=t.version
+            slot.flight.silent=t.awacs and t.active~=nil
             AirOps.log(name.." "..t.kind.." "..label(t,slot.index).." "..t.mhz.." MHz"..
                 (start.enroute and " AWACS enroute" or ""))
         end
     end
+    local function launch(t,slot,now,opening)
+        slot.ready=now+25
+        if not t.awacs then return launchFrom(t,slot,now,opening,AirOps.home(t.side)) end
+        local candidates={}
+        for _,s in ipairs(fields) do
+            if AirOps.available(s,t.side) and AirfieldData[s.id].length_m>=2400
+                and not s.halt and (s.nearby or 0)==0 then
+                local p=s.base:getPoint()
+                local score=AirOps.distance(p,{x=t.x,z=t.y})
+                    +3*math.max(0,120000-clearance(t,p.x,p.z))
+                candidates[#candidates+1]={site=s,score=score}
+            end
+        end
+        table.sort(candidates,function(a,b)
+            if a.score==b.score then return a.site.id<b.site.id end
+            return a.score<b.score
+        end)
+        for _,c in ipairs(candidates) do
+            launchFrom(t,slot,now,opening,c.site)
+            if slot.flight then return end
+        end
+    end
+    local function outside(t,f,width,length)
+        local x,z=f.pos.x-t.x,f.pos.z-t.y
+        local dx,dz=t.dx or 0,t.dz or 1
+        return math.abs(x*dz-z*dx)>width or math.abs(x*dx+z*dz)>length
+    end
     local function inZone(t,f)
-        return f.airborne and not f.landed and math.abs(f.pos.x-t.x)<12000
-           and math.abs(f.pos.z-t.y)<39000 and math.abs(f.pos.y-f.alt)<350
+        return f.airborne and not f.landed and not outside(t,f,12000,39000)
+           and math.abs(f.pos.y-f.alt)<350
     end
     -- Match the editor's tanker Y-mode system and frequency for channels 1–63.
     -- Only the on-duty flight transmits, including during a change of watch.
@@ -121,6 +212,7 @@ do
             AirOps.rtb(old,"换班",now)
         end
         beacon(t,f,true)
+        f.silent=false
         f.phase,f.since,f.check,f.alt="值班",now,now+180,t.alt
         t.active=slot
         local msg=t.role.."在位  "..label(t,slot.index).."  "..t.mhz.." MHz AM"
@@ -129,19 +221,33 @@ do
         AirOps.log(f.name.." on station "..msg)
     end
     local function update(t,now,opening)
+        if t.awacs then plan(t,now) end
         local inbound,ready=nil,nil
         for _,s in ipairs(t.slots) do
             local f=s.flight
             if f then
                 if not AirOps.poll(f,now) then
                     s.ready=now+AirOps.turnaround(f)
-                    if f.lost and t.awacs then t.recover=now+600 end
                     s.flight=nil
+                elseif t.awacs and not f.airborne and f.held then
+                    f.group:destroy()
+                    AirTasking.release(f)
+                    s.flight,s.ready=nil,now
                 elseif not f.reason and f.airborne and not f.landed then
                     if f.health<0.85 or f.fuel<AirOps.reserve(f) then
                         AirOps.rtb(f,f.health<0.85 and "受损" or "低油",now)
+                    elseif (f.version~=t.version or (f.silent and not t.active)) and f.pos.y>=2000 then
+                        local ctrl=f.group:getController()
+                        if ctrl then
+                            -- A relief stays radio silent at its offset altitude.
+                            f.silent=t.active~=nil and t.active~=s
+                            if not f.silent then f.alt=t.alt end
+                            ctrl:setTask(f.silent and orbit(t,f.alt,1) or station(t))
+                            f.version,f.check,f.phase=t.version,now+300,"转场"
+                        end
                     elseif t.active==s then
-                        if now>=f.check and (math.abs(f.pos.x-t.x)>24000 or math.abs(f.pos.z-t.y)>55000) then
+                        if inZone(t,f) then f.phase="值班" end
+                        if now>=f.check and outside(t,f,24000,55000) then
                             f.group:getController():setTask(station(t))
                             beacon(t,f,true)
                             f.check=now+300
@@ -166,7 +272,7 @@ do
         local current=t.active and t.active.flight
         -- Start the relief while the outgoing aircraft is still providing service.
         local due=current and (current.fuel<=0.46 or now-current.since>=(t.awacs and 9600 or 4500))
-        if ready and not inbound and (not current or due) and now>=(t.recover or 0) then
+        if ready and not inbound and (not current or due) then
             launch(t,ready,now,opening)
         end
     end
@@ -179,7 +285,10 @@ do
             end
         end
     end
-    function Awacs.init() Awacs.update(timer.getTime(),true) end
+    function Awacs.init(sites)
+        fields=sites
+        Awacs.update(timer.getTime(),true)
+    end
     function Awacs.count(radar)
         local active,total,air=0,0,0
         for _,t in ipairs(tracks) do
@@ -200,6 +309,7 @@ do
         for _,t in ipairs(tracks) do
             if t.side==side and t.awacs==radar then
                 rows[#rows+1]=string.format("%s %s  %.3f MHz AM  %d m",t.role,t.kind,t.mhz,t.alt)
+                if radar and side==BLUE then rows[#rows+1]="F-14 Link 4A  ON / TAC，按膝板选择 E-3A 链路频率" end
                 if t.channel then rows[#rows+1]="值班台 TACAN "..t.channel.."Y "..t.ident end
                 if coord and coord.LOtoLL then
                     local lat,lon=coord.LOtoLL({x=t.x,y=t.alt,z=t.y})
@@ -207,8 +317,9 @@ do
                 end
                 for _,s in ipairs(t.slots) do
                     local f=s.flight
-                    local delay=math.ceil((math.max(s.ready,t.recover or 0)-timer.getTime())/60)
+                    local delay=math.ceil((s.ready-timer.getTime())/60)
                     local status=f and f.phase or (delay>0 and "待命/整备 "..delay.." 分钟" or "地面预备")
+                    if f and radar then status=status.."  出发场 "..f.base.label end
                     if f and f.fuel then status=status..string.format(" 余油 %d%%",f.fuel*100) end
                     if f and f.airCount>0 then
                         status=status..string.format("  高度 %d m",f.pos.y)

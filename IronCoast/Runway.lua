@@ -58,16 +58,43 @@ do
         if t.agl <= 2 then return t.point end
     end
 
-    function Runway.init(fields, onHit)
+    -- Use DCS payload data only. Never substitute the total weapon mass.
+    local function payload(desc)
+        local w = desc.warhead or {}
+        local value = tonumber(w.explosiveMass) or 0
+        if value <= 0 then value = tonumber(w.shapedExplosiveMass) or 0 end
+        if value > 0 and value < math.huge then return value end
+    end
+
+    function Runway.init(fields, templates, onHit, onHangar)
         if not (world and world.event and world.event.S_EVENT_SHOT and world.addEventHandler
              and Weapon and Weapon.Category and land and land.getIP and land.getHeight) then return end
         local strips, active = indexRunways(fields), {}
-        if #strips == 0 then return end
+        local missing = {}
+        local function impact(t, p, name)
+            if not p and not name then return end
+            -- A HIT callback and the terminal sample may report the same weapon.
+            for _, site in ipairs(fields) do
+                for _, h in ipairs(site.hangars) do
+                    local pos = templates[h.name]
+                    if name == h.name or (p and (pos.x-p.x)^2 + (pos.y-p.z)^2 <= 30^2) then
+                        if not h.lost and not t.hit[h] then
+                            t.hit[h] = true
+                            onHangar(site, h, t.damage)
+                        end
+                    end
+                end
+            end
+            local site = findField(strips, p)
+            if site and not t.hit[site] then
+                t.hit[site] = true
+                onHit(site, t.damage)
+            end
+        end
         local function sample(t, now)
             if now > t.expires then return end
             if not t.weapon:isExist() then
-                local site = findField(strips, terminalPoint(t, now))
-                if site then onHit(site) end
+                impact(t, terminalPoint(t, now))
                 return
             end
             local p = t.weapon:getPoint()
@@ -83,14 +110,35 @@ do
         end
         local listener = {}
         function listener:onEvent(event)
-            if not event or event.id ~= world.event.S_EVENT_SHOT then return end
+            if not event or not event.weapon then return end
             local w = event.weapon
-            if not w or not w:isExist() then return end
-            local id, desc = w.id_ or w, w:getDesc()
-            if active[id] or not desc or desc.category ~= Weapon.Category.BOMB then return end
+            local id = w.id_ or w
+            if event.id == world.event.S_EVENT_HIT then
+                local t = active[id]
+                if t and event.target then
+                    local ok, name = pcall(function() return event.target:getName() end)
+                    if ok then impact(t, nil, name) end
+                end
+                return
+            end
+            if event.id ~= world.event.S_EVENT_SHOT or active[id] or not w:isExist() then return end
+            local desc = w:getDesc()
+            if not desc or not desc.category then return end
+            local cat = Weapon.Category
+            if desc.category ~= cat.BOMB and desc.category ~= cat.ROCKET and desc.category ~= cat.MISSILE then return end
+            local damage = payload(desc)
+            if not damage then
+                local kind = desc.typeName or "unknown"
+                if not missing[kind] then
+                    missing[kind] = true
+                    env.info("[IronCoast] no explosive payload for " .. kind)
+                end
+                return
+            end
             local now = timer.getTime()
             local track = {id=id, weapon=w, expires=now+600}
-            active[id] = true
+            track.damage, track.hit = damage, {}
+            active[id] = track
             local nextTime = tick(track, now)
             if nextTime then timer.scheduleFunction(tick, track, nextTime) end
         end

@@ -82,6 +82,30 @@ return {
 },
 },
 },
+[3] = {
+["number"] = 3,
+["enabled"] = true,
+["auto"] = false,
+["id"] = "WrappedAction",
+["params"] = {
+["action"] = {
+["id"] = "ActivateLink4",
+["params"] = {["unitId"] = 501, ["frequency"] = 331000000},
+},
+},
+},
+[4] = {
+["number"] = 4,
+["enabled"] = true,
+["auto"] = false,
+["id"] = "WrappedAction",
+["params"] = {
+["action"] = {
+["id"] = "ActivateACLS",
+["params"] = {["unitId"] = 501},
+},
+},
+},
 },
 },
 },

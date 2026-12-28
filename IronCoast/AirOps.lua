@@ -5,8 +5,8 @@ do
     local function log(text) env.info("[IronAir] "..text) end
     AirOps.log = log
     -- Names follow DCS me_action_db. These are mission editor option values.
-    AirOps.id = {roe=0, reaction=1, radar=3, formation=5, bingo=6, landing=36}
-    AirOps.value = {assigned=2, returnFire=3, hold=4, evade=2, search=2, continuous=3,
+    AirOps.id = {roe=0, reaction=1, radar=3, formation=5, bingo=6, prohibitAG=17, missileAttack=18, landing=36}
+    AirOps.value = {priorityTargets=1, maxRange=0, midRange=2, assigned=2, returnFire=3, hold=4, evade=2, search=2, continuous=3,
         echelonOpen=262146, trailOpen=131074, rtbWithoutAAR=2, landInSequence=3}
     local id, value = AirOps.id, AirOps.value
     function AirOps.option(order, name, setting)
@@ -53,6 +53,8 @@ do
     function AirOps.launch(s,side,nation,data,big,now,start)
         -- The initial support flights start engines together on separate
         -- stands. DCS ATC still sequences taxi and runway clearances.
+        local role=big and "Support" or (start and start.role or "CAP")
+        if AirTasking.room(side,role)<#data.units then return end
         local opening=start and start.opening
         if not AirOps.available(s,side) or (not opening and now<(departures[s.id] or 0)) then return end
         local stands={}
@@ -85,10 +87,11 @@ do
         end
         local p=stands[1].pos
         data.x,data.y=p.x,p.z
+        local fighter=role=="Sweep" or role=="Intercept"
         local departure={
             AirOps.option(1,id.bingo,value.rtbWithoutAAR),
             AirOps.option(2,id.reaction,value.evade),
-            AirOps.option(3,id.roe,big and value.hold or value.returnFire),
+            AirOps.option(3,id.roe,big and value.hold or (fighter and value.priorityTargets or value.returnFire)),
         }
         if not big then
             departure[4]=AirOps.option(4,id.formation,value.echelonOpen)
@@ -100,6 +103,7 @@ do
                 departure[#departure+1]=task
             end
         end
+        local linked=AirTasking.link(data,departure)
         local dep=AirOps.point(p.x,p.z,p.y,0,departure)
         dep.type,dep.action,dep.airdromeId="TakeOffParking","From Parking Area",s.id
         dep.ETA,dep.ETA_locked,dep.speed_locked=0,true,false
@@ -112,7 +116,9 @@ do
         for i=1,#data.units do locks[stands[i].id]=now+90 end
         if not opening then departures[s.id]=now+35 end
         log(data.name.." cold "..s.name.." count="..#data.units.." stand="..stands[1].id)
-        return {name=data.name,owner=side,base=s,group=g,born=now,big=big,phase="冷启动",size=#data.units,airCount=0}
+        local f={role=role,link=linked,radar=data.task=="AWACS",name=data.name,owner=side,base=s,group=g,born=now,big=big,phase="冷启动",size=#data.units,airCount=0}
+        AirTasking.register(f)
+        return f
     end
     function AirOps.home(side) return bases[side==coalition.side.BLUE and 29 or 12] end
     function AirOps.members(f)
@@ -193,7 +199,8 @@ do
     -- Do not recycle a flight on a timer while it is still flying or taxiing.
     -- DCS may remove parked AI after shutdown. If retained, release only
     -- stationary aircraft after turnaround on the ground.
-    function AirOps.poll(f,now)
+    local function poll(f,now)
+        local previous=f.count or f.size
         local n,air,stationary,fuel,health=0,0,true,1,1
         for _,u in ipairs(AirOps.members(f)) do
             if u:isExist() and u:getLife()>0 then
@@ -210,7 +217,7 @@ do
         end
         f.fuel,f.health,f.count,f.airCount=fuel,health,n,air
         if n==0 then
-            if now-f.born<20 then return true end
+            if now-f.born<20 then f.count=previous; return true end
             f.lost=not f.landed
             log(f.name..(f.lost and " lost" or " parked"))
             return false
@@ -264,6 +271,17 @@ do
             end
         end
         return true
+    end
+    function AirOps.poll(f,now)
+        local before=f.count or f.size
+        local alive=poll(f,now)
+        if not alive then
+            AirTasking.service(f,before,now+AirOps.turnaround(f))
+            AirTasking.release(f)
+        elseif f.count<before then
+            AirTasking.service(f,before-f.count,now+(f.big and 600 or 300))
+        end
+        return alive
     end
     function AirOps.turnaround(f)
         if f.lost then return f.big and 600 or 300 end
