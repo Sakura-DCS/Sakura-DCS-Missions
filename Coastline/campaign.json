@@ -1,0 +1,10 @@
+{
+  "filename": "Caucasus-Coastline-2-5.miz",
+  "script": "l10n/DEFAULT/Coastline.lua",
+  "modules": [
+    "Coastline",
+    "Forces",
+    "Campaign"
+  ],
+  "pages": 0
+}

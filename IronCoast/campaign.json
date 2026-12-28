@@ -1,0 +1,14 @@
+{
+  "filename": "Caucasus-Coastline-2-5.miz",
+  "script": "l10n/DEFAULT/Coastline.lua",
+  "modules": [
+    "Patrol",
+    "Runway",
+    "Awacs",
+    "Carrier",
+    "Ground",
+    "Convoy",
+    "Coastline"
+  ],
+  "pages": 0
+}

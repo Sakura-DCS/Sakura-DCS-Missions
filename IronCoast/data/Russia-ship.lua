@@ -1,0 +1,400 @@
+return {
+["group"] = {
+[1] = {
+["name"] = "CV Admiral Kuznetsov group",
+["groupId"] = 511,
+["units"] = {
+[1] = {
+["name"] = "CV Admiral Kuznetsov",
+["type"] = "KUZNECOW",
+["unitId"] = 511,
+["skill"] = "Excellent",
+["x"] = -232000,
+["y"] = 501000,
+["frequency"] = 124500000,
+["modulation"] = 0,
+["heading"] = 3.5003633238603653,
+},
+},
+["x"] = -232000,
+["y"] = 501000,
+["start_time"] = 0,
+["visible"] = false,
+["hidden"] = false,
+["uncontrollable"] = false,
+["tasks"] = {
+},
+["route"] = {
+["points"] = {
+[1] = {
+["name"] = "",
+["x"] = -232000,
+["y"] = 501000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 0,
+["ETA_locked"] = true,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[2] = {
+["name"] = "",
+["x"] = -240000,
+["y"] = 498000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 683.5202996254026,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[3] = {
+["name"] = "",
+["x"] = -248000,
+["y"] = 498000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 1323.5202996254025,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[4] = {
+["name"] = "",
+["x"] = -250000,
+["y"] = 496000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 1549.7944696050977,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[5] = {
+["name"] = "",
+["x"] = -250000,
+["y"] = 468000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 3789.7944696050977,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[6] = {
+["name"] = "",
+["x"] = -248000,
+["y"] = 466000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 4016.068639584793,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[7] = {
+["name"] = "",
+["x"] = -240000,
+["y"] = 466000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 4656.068639584793,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[8] = {
+["name"] = "",
+["x"] = -238000,
+["y"] = 468000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 4882.342809564489,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[9] = {
+["name"] = "",
+["x"] = -238000,
+["y"] = 496000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 7122.342809564489,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[10] = {
+["name"] = "",
+["x"] = -240000,
+["y"] = 498000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 7348.616979544184,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[11] = {
+["name"] = "",
+["x"] = -248000,
+["y"] = 498000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 7988.616979544184,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[12] = {
+["name"] = "",
+["x"] = -250000,
+["y"] = 496000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 8214.891149523879,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[13] = {
+["name"] = "",
+["x"] = -250000,
+["y"] = 468000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 10454.891149523879,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[14] = {
+["name"] = "",
+["x"] = -248000,
+["y"] = 466000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 10681.165319503574,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[15] = {
+["name"] = "",
+["x"] = -240000,
+["y"] = 466000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 11321.165319503574,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[16] = {
+["name"] = "",
+["x"] = -238000,
+["y"] = 468000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 11547.43948948327,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+},
+},
+},
+},
+[17] = {
+["name"] = "",
+["x"] = -238000,
+["y"] = 496000,
+["alt"] = 0,
+["alt_type"] = "BARO",
+["speed"] = 12.5,
+["action"] = "Turning Point",
+["type"] = "Turning Point",
+["formation_template"] = "",
+["ETA"] = 13787.43948948327,
+["ETA_locked"] = false,
+["speed_locked"] = true,
+["task"] = {
+["id"] = "ComboTask",
+["params"] = {
+["tasks"] = {
+[1] = {
+["number"] = 1,
+["enabled"] = true,
+["auto"] = false,
+["id"] = "GoToWaypoint",
+["params"] = {
+["fromWaypointIndex"] = 17,
+["nWaypointIndx"] = 2,
+},
+},
+},
+},
+},
+},
+},
+},
+},
+},
+}
