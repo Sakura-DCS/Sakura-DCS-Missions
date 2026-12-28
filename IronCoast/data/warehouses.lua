@@ -1,13 +1,9 @@
--- Airport warehouses use uppercase coalition names. The assembler adds ships.
-local owners = {
-    [22] = "BLUE", [24] = "BLUE", [25] = "BLUE",
-    [23] = "RED", [20] = "RED", [21] = "RED",
-}
+-- Initial owners are assigned from the campaign sequence by assemble.lua.
 local airports = {}
 for id = 12, 32 do
     airports[id] = {
-        coalition = owners[id] or "NEUTRAL",
-        dynamicSpawn = false, allowHotStart = false, dynamicCargo = false,
+        coalition = "NEUTRAL",
+        dynamicSpawn = true, allowHotStart = true, dynamicCargo = false,
         weapons = {}, aircrafts = {}, suppliers = {},
         jet_fuel = {InitFuel = 100}, gasoline = {InitFuel = 100},
         diesel = {InitFuel = 100}, methanol_mixture = {InitFuel = 100},

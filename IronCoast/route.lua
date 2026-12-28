@@ -1,4 +1,4 @@
--- Build-time only. Rotate each offshore circuit and its deck aircraft together.
+-- Build-time only. Rotate each offshore circuit.
 local outline={{-14000,-6000},{14000,-6000},{16000,-4000},{16000,4000},
                {14000,6000},{-14000,6000},{-16000,4000},{-16000,-4000}}
 local function distance(a,b)
@@ -10,7 +10,7 @@ local function times(points,speed)
         points[i].ETA=points[i-1].ETA+distance(points[i],points[i-1])/speed
     end
 end
-return function(nation, direction, deck)
+return function(nation, direction)
     local group=nation.ship.group[1]
     local ship=group.units[1]
     local a=math.rad(direction+180)
@@ -37,18 +37,4 @@ return function(nation, direction, deck)
     end
     times(route,12.5)
     ship.heading=math.atan2(route[2].y-ship.y,route[2].x-ship.x)%(2*math.pi)
-    u,v=math.cos(ship.heading),math.sin(ship.heading)
-    for _,flight in ipairs(nation.plane.group) do
-        local points=flight.route.points
-        if points[1].linkUnit==ship.unitId then
-            local unit=flight.units[1]
-            local f,s=unpack(deck[ship.type][unit.parking])
-            local x,y=ship.x+f*u-s*v,ship.y+f*v+s*u
-            place(flight,x,y)
-            place(unit,x,y)
-            place(points[1],x,y)
-            unit.heading,unit.psi=ship.heading,-ship.heading
-            times(points,180)
-        end
-    end
 end

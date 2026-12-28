@@ -18,7 +18,7 @@ local sides = {
 local function coalition(name, countries)
     return {
         name = name, country = countries, nav_points = {},
-        bullseye = {x = -317962, y = 635633},
+        bullseye = {x = -284887, y = 683859},
     }
 end
 
@@ -49,7 +49,7 @@ end
 
 return {
     version = 23, theatre = "Caucasus", currentKey = 100, maxDictId = 6,
-    map = {centerX = -280000, centerY = 590000, zoom = 325000},
+    map = {centerX = -312000, centerY = 823000, zoom = 400000},
     sortie = "DictKey_sortie_1",
     descriptionText = "DictKey_descriptionText_2",
     descriptionBlueTask = "DictKey_descriptionBlueTask_3",
@@ -59,7 +59,8 @@ return {
     pictureFileNameServer = {}, requiredModules = {}, failures = {},
     coalitions = sides,
     coalition = {
-        blue = coalition("blue", {{id = 2, name = "USA"}}),
+        -- CJTF Blue includes aircraft from all national inventories.
+        blue = coalition("blue", {{id = 2, name = "USA"}, {id = 80, name = "CJTF Blue"}}),
         red = coalition("red", {{id = 0, name = "Russia"}, {id = 27, name = "China"}}),
         neutrals = coalition("neutrals", {}),
     },

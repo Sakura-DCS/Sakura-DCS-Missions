@@ -52,7 +52,10 @@ do
     function Carrier.init()
         world.addEventHandler({onEvent=onDeath})
         for _, s in pairs(ships) do
-            local ok, water = pcall(function() return deepWater(routeFor(s)) end)
+            local ok, water = pcall(function()
+                s.route = routeFor(s)
+                return deepWater(s.route)
+            end)
             s.unsafe = not ok or water ~= true
             env.info("[Coastline] " .. s.name .. " water=" ..
                 (not s.unsafe and "verified" or (water == false and "unsafe" or "unavailable")))
@@ -64,8 +67,14 @@ do
         local ship = Unit.getByName(s.name)
         if ship and ship:isExist() then
             s.seen, s.missing, s.unit = true, nil, ship
-            -- A burning ship may have zero life for a while. Never revoke
-            -- HOT slots on a damage/health threshold while the ship exists.
+            local nose = ship:getPosition().x
+            local heading = math.atan2(nose.z,nose.x)
+            if s.heading then
+                local delta = math.abs((heading-s.heading+math.pi)%(2*math.pi)-math.pi)
+                if delta>math.rad(0.5) then s.turnUntil=now+15 end
+            end
+            s.heading=heading
+            -- A burning ship may have zero life while still afloat.
             if s.unsafe and not s.held then
                 ship:getGroup():getController():setTask({id="ShipHoldPoint", params={}})
                 s.held = true
@@ -87,7 +96,7 @@ do
             s.sunk = true
             env.info("[Coastline] carrier lost " .. s.name)
             trigger.action.outTextForCoalition(s.team == "blue" and blue or red,
-                s.name .. " 已沉没。HOT 机位关闭，请改用己方机场。", 15, false)
+                s.name .. " 已沉没。请改用己方机场。", 15, false)
         end
     end
 
@@ -101,8 +110,45 @@ do
         end
     end
 
-    function Carrier.alive(side)
-        return ships[side] ~= nil and not ships[side].sunk
+    function Carrier.summary()
+        local lines = {}
+        for _,side in ipairs({blue,red}) do
+            local s=ships[side]
+            if s.unit and s.unit:isExist() then
+                local v=s.unit:getVelocity()
+                lines[#lines+1]=string.format("%s %.1fkt",s.name,math.sqrt(v.x*v.x+v.z*v.z)*1.943844)
+            else
+                lines[#lines+1]=s.name..(s.sunk and " sunk" or " missing")
+            end
+        end
+        return table.concat(lines,", ")
+    end
+
+    -- Estimate remaining straight-line time from the current bow vector.
+    -- Do not call this a landing clearance: a ship may turn before the waypoint.
+    local function recovery(s)
+        if s.held or not s.unit or not s.route then return nil end
+        local p,v,axis=s.unit:getPoint(),s.unit:getVelocity(),s.unit:getPosition().x
+        local wind=atmosphere.getWind({x=p.x,y=p.y+20,z=p.z})
+        local head=((v.x-wind.x)*axis.x+(v.z-wind.z)*axis.z)*1.943844
+        local speed=math.sqrt(v.x*v.x+v.z*v.z)
+        local status="航段转换中"
+        if speed<1 then status="低速或停船"
+        elseif timer.getTime()<(s.turnUntil or 0) then status="正在转向，请等待"
+        else
+            local remaining=math.huge
+            for _,wp in ipairs(s.route) do
+                local dx,dz=wp.x-p.x,wp.y-p.z
+                local forward=dx*axis.x+dz*axis.z
+                if forward>0 and math.abs(dx*axis.z-dz*axis.x)<600 then
+                    remaining=math.min(remaining,forward)
+                end
+            end
+            if remaining<math.huge then
+                status=string.format("距前方航点约 %.1f 分钟",remaining/speed/60)
+            end
+        end
+        return string.format("%s  |  舰艏相对%s风 %.1f kt",status,head>=0 and "顶" or "顺",math.abs(head))
     end
 
     local function navigation(ship)
@@ -116,19 +162,21 @@ do
         end
         local state = "在役"
         if ship.getLife0 and ship:getLife() < ship:getLife0() then state = "受损" end
-        return string.format("%s，HOT 开放\n%s  |  网格航向 %03d°  航速 %.1f kt",
+        return string.format("%s\n%s  |  网格航向 %03d°  航速 %.1f kt",
                              state, position, hdg, knots)
     end
 
     function Carrier.report(side)
         local s = ships[side]
         if not s then return "请先选择阵营。" end
-        if s.sunk then return s.name .. " 已沉没，HOT 机位关闭。请选择己方机场。" end
+        if s.sunk then return s.name .. " 已沉没。请选择己方机场。" end
         local ok, data = pcall(navigation, s.unit)
         local lines = {
-            s.name .. "  |  " .. (ok and data or "舰位更新中，HOT 开放"),
+            s.name .. "  |  " .. (ok and data or "舰位更新中"),
             string.format("ATC %.3f MHz AM  |  无线电 → ATC → 本舰 → Inbound（请求进场）", s.frequency),
         }
+        local good,info=pcall(recovery,s)
+        if good and info then lines[#lines+1]=info end
         if s.held then lines[#lines+1] = "航线水域检查未通过，已下令停船。" end
         if side == blue then
             lines[#lines+1] = "TACAN 74X STN（T/R）  |  ICLS 11"

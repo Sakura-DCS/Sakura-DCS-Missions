@@ -5,10 +5,9 @@ do
     local BLUE = coalition.side.BLUE
     local speed, serial = 50/3.6, 0
     local fields, living, radius
-    local routes, warm = {}, {}
+    local routes, dispatchAfter = {}, {}
     local blue = {"M1126 Stryker ICV", "M-113", "M 818", "M 818", "Hummer", "M1097 Avenger"}
     local red = {"BTR-80", "BTR-80", "Ural-4320-31", "KAMAZ Truck", "UAZ-469", "Strela-1 9P31"}
-    local jobs = {3, 3, 4, 4, 4, 2}
     local act = trigger.action
     local function info(text) env.info("[Coastline] convoy " .. text) end
     local function say(c, text) act.outTextForCoalition(c.side, "驻军车队  |  " .. text, 10, false) end
@@ -70,27 +69,29 @@ do
 
     function Convoy.init(sites, alive, captureRadius)
         fields, living, radius = sites, alive, captureRadius
-        -- Test normal front-line links once, at most one per tick on a quiet server.
-        for i=2,#fields-1 do
-            warm[#warm+1] = {fields[i-1], fields[i]}
-            warm[#warm+1] = {fields[i+1], fields[i]}
-        end
     end
 
     local function nearest(site, now)
         local candidates, endPoint = {}, point(site.base:getPoint())
         for _, src in ipairs(fields) do
-            if src ~= site and src.owner == site.owner then
+            if src ~= site and src.owner == site.owner and not src.halt then
                 candidates[#candidates+1] = {site=src, d=distance(point(src.base:getPoint()), endPoint)}
             end
         end
+        -- An isolated field has no source. There is no failed route to report.
+        if #candidates == 0 then return nil, nil, now+60 end
         table.sort(candidates, function(a, b)
             if a.d == b.d then return a.site.id < b.site.id end
             return a.d < b.d
         end)
         for _, option in ipairs(candidates) do
             local r = routeFor(option.site, site, now)
-            if r then return option.site, r end
+            if r then
+                -- Parallel fights may use the same road entrance.
+                local ready = dispatchAfter[option.site.id] or 0
+                if now < ready then return nil, nil, ready end
+                return option.site, r
+            end
         end
     end
 
@@ -104,8 +105,8 @@ do
     end
 
     local function dispatch(site, c, now)
-        local src, route = nearest(site, now)
-        if not src then return end
+        local src, route, retryAt = nearest(site, now)
+        if not src then return false, retryAt end
         serial = serial+1
         local name = "Coast-Convoy-" .. site.id .. "-" .. serial
         local nation = c.side == BLUE and country.id.USA or country.id.RUSSIA
@@ -116,7 +117,7 @@ do
             local unit = name .. "-" .. i
             units[i] = {name=unit, type=kind, skill="Average", playerCanDrive=false,
                 x=p.x, y=p.y, heading=p.heading, transportable={randomTransportable=false}}
-            members[i] = {name=unit, kind=kind, job=jobs[i], mark=c.mark+i, index=i}
+            members[i] = {name=unit}
         end
         local lead = units[1]
         local group = coalition.addGroup(nation, Group.Category.GROUND, {
@@ -124,6 +125,7 @@ do
             x=lead.x, y=lead.y, units=units, tasks={}, route=roadTask(lead, route.finish),
         })
         if not group then return end
+        dispatchAfter[src.id] = now + 60
         c.group, c.members, c.src, c.route = group, members, src, route
         c.count, c.started, c.check, c.anchor = #members, now, now+180, route.start[1]
         say(c, src.label .. " → " .. site.label .. "，6 辆出发。按公路限速约 " ..
@@ -136,15 +138,33 @@ do
         if c.shown then act.removeMark(c.mark); c.shown = nil end
     end
 
-    -- Schedule on capture, then select the source after both teams have moved
-    -- the front. This also handles a simultaneous exchange of two airfields.
+    -- A relief column still on the road when its destination falls withdraws.
+    -- Do not destroy the group or replace killed vehicles.
+    local function withdraw(c)
+        if c.count == 0 or not c.group or not c.group:isExist() then return end
+        local ctrl = c.group:getController()
+        if not ctrl then return end
+        for _, v in ipairs(c.members) do
+            local unit = living(v.name)
+            if unit then
+                if c.src.owner == c.side then
+                    ctrl:setTask({id="Mission", params={route=roadTask(point(unit:getPoint()), c.route.start[1])}})
+                else
+                    ctrl:setTask({id="Hold", params={}})
+                end
+                return
+            end
+        end
+    end
+
+    -- At most one reinforcement per defending side per airfield.
     function Convoy.replace(site)
         local old = site.convoy
         if old then
+            if old.side == site.owner then return end
             unmark(old)
-            for _, v in ipairs(old.members) do unmark(v) end
-            if old.group and old.group:isExist() then old.group:destroy() end
-            if old.count > 0 then say(old, site.label .. "易主，原车队撤出。") end
+            local ok, err = pcall(withdraw, old)
+            if not ok then env.warning("[Coastline] convoy withdrawal "..tostring(err)) end
         end
         site.convoy = {side=site.owner, mark=10000+site.id*10, members={}, count=0, arrived=0, retry=0}
     end
@@ -153,16 +173,18 @@ do
         for _, site in ipairs(fields) do
             local c = site.convoy
             if c and not c.started and c.retry <= now then
-                local ok, sent = pcall(dispatch, site, c, now)
-                if not ok or not sent then
+                local ok, sent, retryAt = pcall(dispatch, site, c, now)
+                if ok and retryAt then
+                    c.retry = retryAt
+                elseif not ok or not sent then
                     if c.retry == 0 then say(c, site.label .. "车队调度暂缓，稍后自动重试。") end
                     c.retry = now + 60
                     env.warning("[Coastline] convoy retry " .. site.name .. " " .. tostring(sent))
                 end
+                -- Bound pathfinding work when several fields are attacked together.
+                return
             end
         end
-        local link = table.remove(warm)
-        if link then routeFor(link[1], link[2], now) end
     end
 
     local function progress(site, c, now, front)
@@ -205,7 +227,6 @@ do
         if refresh then c.nextMark = now+30 end
         for _, v in ipairs(c.members) do
             local u = living(v.name)
-            v.inside = false
             if u then
                 local p = u:getPoint()
                 local d = distance(point(p), center)
@@ -221,19 +242,11 @@ do
                 end
                 count = count+1
                 if d <= radius then
-                    v.inside = true
                     inside = inside+1
-                    if not finished and (refresh or not v.shown) then
-                        unmark(v)
-                        act.markToCoalition(v.mark, site.label .. " 驻军 " .. v.index .. " " .. v.kind,
-                            p, 3-c.side, true)
-                        v.shown = true
-                    end
                 elseif not lead then
                     lead = p
                 end
             end
-            if not v.inside or finished then unmark(v) end
         end
         if count == 0 and now < c.started+10 then return end
         if count == 0 and c.count > 0 then

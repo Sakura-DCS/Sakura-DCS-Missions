@@ -1,104 +1,24 @@
+-- Initial ownership and display order only. All red airfields can be attacked.
 return {
-[22] = {
-["hangars"] = 7,
-["aa"] = {
-[1] = {
-[1] = -355655,
-[2] = 616514,
-},
-[2] = {
-[1] = -356577,
-[2] = 617803,
-},
-[3] = {
-[1] = -355186,
-[2] = 617028,
-},
-},
-},
-[24] = {
-["hangars"] = 4,
-["aa"] = {
-[1] = {
-[1] = -318602,
-[2] = 634855,
-},
-[2] = {
-[1] = -317494,
-[2] = 635399,
-},
-[3] = {
-[1] = -318093,
-[2] = 636559,
-},
-},
-},
-[25] = {
-["hangars"] = 4,
-["aa"] = {
-[1] = {
-[1] = -285371,
-[2] = 683061,
-},
-[2] = {
-[1] = -284902,
-[2] = 684623,
-},
-[3] = {
-[1] = -284546,
-[2] = 684032,
-},
-},
-},
-[23] = {
-["hangars"] = 4,
-["aa"] = {
-[1] = {
-[1] = -281980,
-[2] = 646330,
-},
-[2] = {
-[1] = -282231,
-[2] = 646946,
-},
-[3] = {
-[1] = -282103,
-[2] = 648191,
-},
-},
-},
-[20] = {
-["hangars"] = 4,
-["aa"] = {
-[1] = {
-[1] = -220490,
-[2] = 563471,
-},
-[2] = {
-[1] = -220064,
-[2] = 564923,
-},
-[3] = {
-[1] = -220821,
-[2] = 565714,
-},
-},
-},
-[21] = {
-["hangars"] = 7,
-["aa"] = {
-[1] = {
-[1] = -195873,
-[2] = 516394,
-},
-[2] = {
-[1] = -196901,
-[2] = 516953,
-},
-[3] = {
-[1] = -197577,
-[2] = 516652,
-},
-},
-},
+    [29]={rank=1, owner="BLUE", hangars=7},
+    [30]={rank=2, owner="BLUE", hangars=4},
+    [31]={rank=3, owner="BLUE", hangars=4},
+    [25]={rank=4, owner="RED", hangars=4},
+    [23]={rank=5, owner="RED", hangars=4},
+    [24]={rank=6, owner="RED", hangars=4},
+    [22]={rank=7, owner="RED", hangars=4},
+    [20]={rank=8, owner="RED", hangars=4},
+    [21]={rank=9, owner="RED", hangars=4},
+    [18]={rank=10, owner="RED", hangars=4},
+    [32]={rank=11, owner="RED", hangars=4},
+    [28]={rank=12, owner="RED", hangars=4},
+    [27]={rank=13, owner="RED", hangars=4},
+    [26]={rank=14, owner="RED", hangars=4},
+    [16]={rank=15, owner="RED", hangars=4},
+    [19]={rank=16, owner="RED", hangars=4},
+    [13]={rank=17, owner="RED", hangars=4},
+    [15]={rank=18, owner="RED", hangars=4},
+    [17]={rank=19, owner="RED", hangars=4},
+    [14]={rank=20, owner="RED", hangars=4},
+    [12]={rank=21, owner="RED", hangars=7},
 }

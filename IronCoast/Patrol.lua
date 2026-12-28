@@ -1,8 +1,9 @@
 -- Prepended to Coastline.lua by the mission builder. No separate scheduler.
 local Patrol = {}
 do
-    local serial, reliefDelay = 0, 180
-    local fields, profiles = {}, {}
+    local serial = 0
+    local opt, val, option = AirOps.id, AirOps.value, AirOps.option
+    local fields = {}
     local zoneRadius, scanPeriod = 15000, 15
     local function distance2(a,b)
         return (a.x-b.x)^2 + (a.z-b.z)^2
@@ -10,24 +11,35 @@ do
 
     -- One terrain survey per airport, never per aircraft or per simulation frame.
     local function profile(site)
-        if profiles[site.id] then return profiles[site.id] end
-        local c, top = site.base:getPoint(), 0
-        if land and land.getHeight then
-            for i=-4,4 do
-                for j=-4,4 do
-                    top = math.max(top, land.getHeight({x=c.x+i*3000,y=c.z+j*3000}))
-                end
+        local c = site.base:getPoint()
+        local enemy,nearest=nil,math.huge
+        for _,f in pairs(fields) do
+            if f.owner~=site.owner then
+                local pos=f.base:getPoint()
+                local d=distance2(pos,c)
+                if d<nearest then enemy,nearest=pos,d end
             end
         end
-        local layer = site.id % 6
-        local angle = layer * math.pi/6
-        local dx, dy = math.cos(angle), math.sin(angle)
-        local function along(m)
-            return {x=c.x+m*dx, y=c.z+m*dy}
+        if not enemy then enemy=AirOps.home(3-site.owner).base:getPoint() end
+        -- Run the long leg across the nearest hostile approach. Offset the
+        -- centre away from local traffic and keep a terrain clearance floor.
+        local axis=math.atan2(enemy.z-c.z,enemy.x-c.x)
+        local angle=axis+math.pi/2
+        local dx,dy=math.cos(angle),math.sin(angle)
+        local cx,cy=c.x+5700*math.cos(axis),c.z+5700*math.sin(axis)
+        local top=0
+        for i=-5,5 do
+            for j=-5,5 do
+                top=math.max(top,land.getHeight({x=c.x+i*3000,y=c.z+j*3000}))
+            end
         end
-        local r = {alt=math.max(4100,top+1600) + layer*300, angle=angle, dx=dx, dy=dy,
-                   start=along(-7800), a=along(-3900), b=along(3900)}
-        profiles[site.id] = r
+        -- Separate overlapping sectors, especially the three Tbilisi departures.
+        local alt=math.max(4200+((site.id-29)%3)*600, math.ceil((top+1500)/300)*300)
+        local wind=atmosphere.getWind({x=cx,y=alt,z=cy})
+        if wind.x*dx+wind.z*dy>0 then angle=angle+math.pi;dx,dy=-dx,-dy end
+        local function along(m) return {x=cx+m*dx,y=cy+m*dy} end
+        local r={alt=alt,angle=angle,dx=dx,dy=dy,start=along(-7800),a=along(-7800),b=along(7800)}
+
         return r
     end
 
@@ -46,16 +58,11 @@ do
         return {fuel=7800, gun=100, chaff=96, flare=96, pylons=p}
     end
 
-    local function waypoint(x, y, alt, eta, tasks)
-        return {x=x, y=y, alt=alt, speed=195, alt_type="BARO", name="",
-            action="Turning Point", type="Turning Point", ETA=eta,
-            ETA_locked=eta==0, speed_locked=eta~=0, formation_template="",
-            task={id="ComboTask", params={tasks=tasks}}}
-    end
-
-    local function option(order, name, value)
-        return {id="WrappedAction", enabled=true, auto=false, number=order,
-                params={action={id="Option", params={name=name, value=value}}}}
+    local calls = {"Enfield","Springfield","Uzi","Colt","Dodge","Ford","Chevy","Pontiac"}
+    local function callFor(id,i)
+        local prefix = 1+math.floor((id-12)/8)
+        local number = 1+((id-12)%8)
+        return {prefix,number,i,name=calls[prefix]..number..i}
     end
 
     local function launch(site, capacity, now)
@@ -68,13 +75,12 @@ do
         local alt = r.alt
         local point = {x=center.x, y=center.z}
         local x, y = r.start.x, r.start.y
-        local flight = 1 + (id % 9)
         local units = {}
         for i=1,capacity do
-            local call = blue and {6, flight, i, name="Ford" .. flight .. i} or 500 + 2*id + i
+            local call = blue and callFor(id,i) or 500 + 2*id + i
             units[i] = {
                 type=blue and "F-15C" or "Su-27", name=name .. "-" .. i, callsign=call,
-                skill="Average", onboard_num=tostring(600 + 2*id + i), payload=payload(blue),
+                skill="High", onboard_num=tostring(600 + 2*id + i), payload=payload(blue),
                 x=x-(i-1)*(150*r.dx+180*r.dy), y=y+(i-1)*(180*r.dx-150*r.dy),
                 alt=alt, alt_type="BARO", speed=195, heading=r.angle, psi=-r.angle,
             }
@@ -83,25 +89,29 @@ do
         local defend = {id="EngageTargetsInZone", enabled=true, auto=false, number=2,
             params={point=point, x=point.x, y=point.y, zoneRadius=zoneRadius,
                 targetTypes={"Planes","Helicopters"}, priority=0}}
-        -- DCS Mission Editor me_action_db and rts_point_tasks option IDs:
-        -- designated only, local CAP, evade fire, radar as needed, echelon right.
-        local rules = {option(1,0,2), defend, option(3,1,2), option(4,3,2), option(5,5,262146)}
+        -- The departure remains defensive. Join the local patrol after climb.
+        local rules = {option(1,opt.roe,val.assigned), defend, option(3,opt.reaction,val.evade),
+            option(4,opt.radar,val.search), option(5,opt.formation,val.echelonOpen)}
+        local joinX,joinZ=center.x-1.1*(r.a.x-center.x),center.z-1.1*(r.a.y-center.z)
+        local joinAlt=math.max(center.y+1600,AirOps.floorMSL(joinX,joinZ,1000))
         local orbit = {id="Orbit", enabled=true, auto=false, number=1,
-            params={pattern="Race-Track", point=r.a, point2=r.b, altitude=alt, speed=190}}
+            params={pattern="Race-Track", point=r.a, point2=r.b, altitude=alt, speed=155}}
         local data = {
             name=name, units=units, x=x, y=y, start_time=0, task="CAP", tasks={},
-            taskSelected=true, radioSet=false, frequency=blue and 263 or 128, modulation=0,
-            communication=false, hidden=false, uncontrolled=false,
+            taskSelected=true, radioSet=true, frequency=blue and 263 or 128, modulation=0,
+            communication=true, hidden=false, uncontrolled=false,
             route={points={
-                waypoint(x, y, alt, 0, rules),
-                waypoint(r.a.x, r.a.y, alt, 20, {orbit}),
-                waypoint(r.b.x, r.b.y, alt, 60, {}),
+                AirOps.point(joinX,joinZ,joinAlt,175,rules),
+                AirOps.point(r.a.x,r.a.y,alt,155,{orbit}),
+                AirOps.point(r.b.x,r.b.y,alt,155),
             }},
         }
-        local group = coalition.addGroup(nation, Group.Category.AIRPLANE, data)
-        if not group then error("Cannot create " .. name) end
-        site.patrol = {owner=site.owner, group=group, orbit=orbit, rules=rules,
-                       nextScan=now+5+2*(id%6)}
+        local f=AirOps.launch(site,site.owner,nation,data,false,now)
+        if f then
+            f.orbit,f.rules,f.nextScan=orbit,rules,now+15
+            f.call=blue and callFor(id,1).name or tostring(501+2*id)
+            site.patrol=f
+        end
     end
 
     -- Detection belongs to the individual AI units. Do not supply the controller
@@ -112,9 +122,9 @@ do
         local level = 0
         for _, d in ipairs(ctrl:getDetectedTargets() or {}) do
             local o = d.object
-            if o and o:isExist() and o.getCategoryEx and o.getCoalition and o.inAir and o:inAir()
+            if o and o:isExist() and o.getDesc and o.getCoalition and o.inAir and o:inAir()
                and o:getCoalition() == 3-owner then
-                local category = o:getCategoryEx()
+                local category = o:getDesc().category
                 if (category == 0 or category == 1) and (d.visible or d.distance)
                    and distance2(o:getPoint(),c) <= zoneRadius^2 then
                     if d.type then return 2 end
@@ -135,162 +145,89 @@ do
         return true
     end
 
-    local function members(p)
-        if p and p.group and p.group:isExist() then return p.group:getUnits() or {} end
-        return {}
+    function Patrol.init(sites)
+        for _,s in ipairs(sites) do fields[s.id]=s end
     end
-
     function Patrol.count(site)
-        local n = 0
-        for _, u in ipairs(members(site.patrol)) do
-            if u:isExist() and u:getLife() > 0 then n = n + 1 end
-        end
-        return n
+        local f=site.patrol
+        return f and not f.landed and f.owner==site.owner and (f.count or f.size) or 0
     end
-
-    local function inspect(site, p, now)
-        local c, n, far, reason = site.base:getPoint(), 0, 0, nil
-        local lead, airborne, exhausted, contact = nil, false, true, 0
-        local scan = not p.recovery and now >= p.nextScan
-        for _, u in ipairs(members(p)) do
-            if u:isExist() and u:getLife() > 0 then
-                n = n+1
-                local pos = u:getPoint()
-                lead = lead or pos
-                far = math.max(far, distance2(pos,c))
-                if p.recovery then
-                    airborne = airborne or not u.inAir or u:inAir()
-                else
-                    if u:getFuel() < 0.20 then reason = reason or "低油" end
-                    if u.getLife0 and u:getLife() < 0.4*u:getLife0() then reason = "受损" end
-                    if scan then
-                        exhausted = exhausted and spent(u)
-                        -- Detection lists can contain handles removed on this simulation tick.
-                        local ok, level = pcall(contacts,u,c,p.owner)
-                        if ok then contact = math.max(contact, level) end
-                    end
+    function Patrol.status(site)
+        local f=site.patrol
+        if not f then
+            if site.closed or site.halt then return "停飞" end
+            return (site.nextLaunch or 0)>timer.getTime() and "地勤整备" or "待命"
+        end
+        local phase = f.phase
+        if f.airborne and not f.reason and not f.landed then
+            if f.recalled then phase="脱离归队"
+            elseif f.contact==2 then phase="拦截"
+            elseif f.contact==1 then phase="识别"
+            elseif not f.joined then phase="分批离地" end
+        end
+        return string.format("%s %s  空中%d/%d  最低油量%d%%",f.call,phase,f.airCount,
+            f.count or f.size,math.floor((f.fuel or 1)*100))
+    end
+    function Patrol.update(site,now)
+        local f=site.patrol
+        if not f then
+            local n=math.min(2,(site.capacity or 0)-(site.players or 0))
+            if n>0 and not site.halt and now>=(site.nextLaunch or 0) and AirOps.available(site,site.owner) then
+                site.nextLaunch=now+20
+                local ok,err=pcall(launch,site,n,now)
+                if not ok then env.warning("[IronAir] CAP "..tostring(err)) end
+            end
+            return Patrol.count(site)
+        end
+        if not AirOps.poll(f,now) then
+            site.nextLaunch=now+AirOps.turnaround(f)
+            site.patrol=nil
+            return 0
+        end
+        if not f.airborne or f.reason or f.landed then return Patrol.count(site) end
+        local center=site.base:getPoint()
+        local far=distance2(center,f.pos)
+        local reason
+        if f.owner~=site.owner then reason="易主"
+        elseif f.health<0.75 then reason="受损"
+        elseif f.fuel<AirOps.reserve(f) then reason="返航油量"
+        elseif now-f.takeoff>3600 then reason="换班" end
+        if now>=f.nextScan then
+            f.nextScan,f.contact=now+scanPeriod,0
+            for _,u in ipairs(AirOps.members(f)) do
+                if u:isExist() and u:inAir() then
+                    if spent(u) then reason=reason or "弹尽" end
+                    local ok,level=pcall(contacts,u,center,f.owner)
+                    if ok then f.contact=math.max(f.contact,level) end
                 end
             end
         end
-        if scan then
-            p.nextScan, p.contact = now + scanPeriod, contact
-            if exhausted and n > 0 then reason = reason or "弹尽" end
-        end
-        return n, reason, far, lead, airborne
-    end
-
-    local function usable(s, owner)
-        return s and s.owner == owner and not s.closed and not s.halt
-    end
-
-    -- A closed runway still permits the flight to divert. A missing destination
-    -- sends the flight out of the area instead of landing at a hostile field.
-    local function recover(site, p, now, pos, reason)
-        local dest, best = nil, math.huge
-        for _, field in pairs(fields) do
-            if usable(field, p.owner) then
-                local d = distance2(pos,field.base:getPoint())
-                if field == site then dest = site; break end
-                if d < best then dest,best = field,d end
+        if reason then
+            AirOps.rtb(f,reason,now)
+        elseif far>22000^2 and not f.recalled and now-f.takeoff>120 then
+            local ctrl=f.group:getController()
+            ctrl:setOption(opt.roe,val.returnFire)
+            ctrl:setTask(f.orbit)
+            f.recalled=true
+        elseif f.recalled and far<11000^2 then
+            local tasks={}
+            for i,v in ipairs(f.rules) do tasks[i]=v end
+            tasks[#tasks+1]={id="Orbit",enabled=true,auto=false,number=#tasks+1,params=f.orbit.params}
+            f.group:getController():setTask({id="ComboTask",params={tasks=tasks}})
+            f.recalled=nil
+        elseif not f.joined then
+            f.phase="分批离地"
+        elseif f.pos.y<f.orbit.params.altitude-500 then
+            f.phase="集合爬升"
+        elseif far<=zoneRadius^2 then
+            if not f.onStation then
+                f.onStation=now
+                AirOps.log(f.name.." patrol "..site.name.." altitude="..math.floor(f.pos.y))
             end
-        end
-        local finish = dest and dest.base:getPoint() or {x=pos.x,y=pos.y,z=pos.z-24000}
-        local seconds = math.sqrt(distance2(pos,finish))/195
-        local start = waypoint(pos.x,pos.z,pos.y,0,{option(1,0,3)})
-        local final = waypoint(finish.x,finish.z,finish.y,seconds,{})
-        if dest then
-            final.action, final.type, final.airdromeId = "Landing", "Land", dest.id
-            final.speed = 140
-        end
-        local ctrl = p.group:getController()
-        if ctrl.setOption then ctrl:setOption(0,3) end
-        ctrl:setTask({id="Mission", params={airborne=true, route={points={start,final}}}})
-        p.recovery = {dest=dest, reason=reason, deadline=now + (dest and seconds+360 or seconds)}
-    end
-
-    local function canLaunch(site)
-        local capacity = math.max(0, math.min(2, (site.capacity or 2) - (site.players or 0)))
-        return capacity > 0 and not site.closed and not site.halt, capacity
-    end
-
-    function Patrol.status(site)
-        local p = site.patrol
-        if not p or not p.group or not p.group:isExist() then
-            if not canLaunch(site) then return "停飞" end
-            return p and p.relieve and "待补" or "待命"
-        end
-        if p.recovery then
-            local dest = p.recovery.dest
-            return p.recovery.reason .. (dest == site and "返航" or dest and "备降" or "退出")
-        end
-        if p.recalled then return "脱离" end
-        if p.contact == 2 then return "拦截" end
-        if p.contact == 1 then return "识别" end
-        return p.relieve and "单机巡逻" or "巡逻"
-    end
-
-    function Patrol.clear(site)
-        local p = site.patrol
-        if p and p.group and p.group:isExist() then p.group:destroy() end
-        site.patrol = nil
-    end
-
-    function Patrol.update(site, now)
-        fields[site.id] = site
-        local p = site.patrol
-        if p and site.owner ~= p.owner then Patrol.clear(site); p = nil end
-        if site.owner ~= coalition.side.BLUE and site.owner ~= coalition.side.RED then return 0 end
-        local open, capacity = canLaunch(site)
-        if not p then
-            if not open then return 0 end
-            launch(site, capacity, now)
-            return Patrol.count(site)
-        end
-        local n, reason, far, lead, airborne = inspect(site,p,now)
-        -- Hangar damage affects future launches, never a healthy airborne flight.
-        -- A surviving aircraft can already satisfy the new one-aircraft limit.
-        if n < capacity then
-            p.relieve = p.relieve or now + reliefDelay
+            f.phase="巡逻"
         else
-            p.relieve = nil
+            f.phase="返回防区"
         end
-        if open and p.relieve and now >= p.relieve then
-            Patrol.clear(site)
-            launch(site, capacity, now)
-            return Patrol.count(site)
-        end
-        if n == 0 then return 0 end
-        if p.recovery then
-            local rt = p.recovery
-            if not airborne or now >= rt.deadline then
-                -- Free the slot only after landing/exit, with a timeout for stuck AI.
-                p.group:destroy()
-                p.group, p.recovery = nil, nil
-                if p.relieve then return 0 end
-                site.patrol = nil
-                if not open then return 0 end
-                launch(site, capacity, now)
-                return Patrol.count(site)
-            end
-            if rt.dest and not usable(rt.dest, p.owner) then recover(site,p,now,lead,rt.reason) end
-            return n
-        elseif reason then
-            recover(site,p,now,lead,reason)
-            return n
-        end
-        -- Explicitly stop a long pursuit, then restore the zone task back at the field.
-        if far > 22000^2 and not p.recalled then
-            local ctrl = p.group:getController()
-            if ctrl.setOption then ctrl:setOption(0,3) end
-            ctrl:setTask(p.orbit)
-            p.recalled = true
-        elseif p.recalled and far < 10000^2 then
-            local tasks = {}
-            for i,v in ipairs(p.rules) do tasks[i]=v end
-            tasks[#tasks+1] = {id="Orbit", enabled=true, auto=false, number=#tasks+1, params=p.orbit.params}
-            p.group:getController():setTask({id="ComboTask", params={tasks=tasks}})
-            p.recalled = nil
-        end
-        return n
+        return Patrol.count(site)
     end
 end
