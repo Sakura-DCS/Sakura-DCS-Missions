@@ -66,35 +66,36 @@ do
         if value > 0 and value < math.huge then return value end
     end
 
-    function Runway.init(fields, templates, onHit, onHangar)
+    function Runway.init(fields, onHit, onShelter)
         if not (world and world.event and world.event.S_EVENT_SHOT and world.addEventHandler
              and Weapon and Weapon.Category and land and land.getIP and land.getHeight) then return end
         local strips, active = indexRunways(fields), {}
         local missing = {}
-        local function impact(t, p, name)
-            if not p and not name then return end
-            -- A HIT callback and the terminal sample may report the same weapon.
+        -- Native type-68 stands can be closer than two damage radii.
+        -- Resolve the closest one before checking whether it is already lost.
+        local function shelterImpact(t, p)
+            if not onShelter or t.shelterResolved or not p or not p.x or not p.z then return end
+            local field, nearest, best = nil, nil, 15^2
             for _, site in ipairs(fields) do
-                for _, h in ipairs(site.hangars) do
-                    local pos = templates[h.name]
-                    if name == h.name or (p and (pos.x-p.x)^2 + (pos.y-p.z)^2 <= 30^2) then
-                        if not h.lost and not t.hit[h] then
-                            t.hit[h] = true
-                            onHangar(site, h, t.damage)
-                        end
+                for _, h in pairs(site.shelters or {}) do
+                    local d = (p.x-h.pos.x)^2 + (p.z-h.pos.z)^2
+                    if d < best or (d == best and (not nearest or h.id < nearest.id)) then
+                        field, nearest, best = site, h, d
                     end
                 end
             end
-            local site = findField(strips, p)
-            if site and not t.hit[site] then
-                t.hit[site] = true
-                onHit(site, t.damage)
+            if nearest then
+                t.shelterResolved = true
+                if not nearest.lost then onShelter(field, nearest, t.damage) end
             end
         end
         local function sample(t, now)
             if now > t.expires then return end
             if not t.weapon:isExist() then
-                impact(t, terminalPoint(t, now))
+                local p = terminalPoint(t, now)
+                local site = findField(strips, p)
+                if site then onHit(site, t.damage) end
+                if not t.hitObject then shelterImpact(t, p) end
                 return
             end
             local p = t.weapon:getPoint()
@@ -115,9 +116,16 @@ do
             local id = w.id_ or w
             if event.id == world.event.S_EVENT_HIT then
                 local t = active[id]
-                if t and event.target then
-                    local ok, name = pcall(function() return event.target:getName() end)
-                    if ok then impact(t, nil, name) end
+                if t and onShelter and not t.shelterResolved and event.target then
+                    local known, category = pcall(function() return event.target:getCategory() end)
+                    if known and category and Object and Object.Category and category == Object.Category.SCENERY then
+                        local located, p = pcall(function() return event.target:getPoint() end)
+                        if located then shelterImpact(t, p) end
+                    else
+                        -- A weapon that hit an aircraft above a stand
+                        -- must not also count as a projected terrain hit.
+                        t.hitObject = true
+                    end
                 end
                 return
             end
@@ -136,8 +144,7 @@ do
                 return
             end
             local now = timer.getTime()
-            local track = {id=id, weapon=w, expires=now+600}
-            track.damage, track.hit = damage, {}
+            local track = {id=id, weapon=w, expires=now+600, damage=damage}
             active[id] = track
             local nextTime = tick(track, now)
             if nextTime then timer.scheduleFunction(tick, track, nextTime) end

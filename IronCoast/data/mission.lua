@@ -1,4 +1,4 @@
--- DCS Caucasus v23. The assembler adds aircraft, ships, scenery and weather.
+-- DCS Caucasus v23. Native airfields supply all aircraft parking.
 local sides = {
     blue = {
         1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 15, 16,

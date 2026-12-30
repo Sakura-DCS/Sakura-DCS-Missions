@@ -1,0 +1,10 @@
+*.miz
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.rar
+/dist/
+/KNEEBOARD/IMAGES/01.png
+__pycache__/

@@ -31,8 +31,12 @@ hooks.onPlayerTryChangeSlot = denyRed
 local function enforceSide(player, side)
     side = side or network.get_slot(player)
     if tonumber(side) == 1 then
-        network.force_player_slot(player, 0, "")
-        network.send_chat_to(blueOnly, player)
+        local ok,moved=pcall(network.force_player_slot,player,0,"")
+        if not ok or moved==false then
+            report("red slot removal deferred to next check")
+            return
+        end
+        pcall(network.send_chat_to,blueOnly,player)
     end
 end
 
@@ -44,35 +48,23 @@ function hooks.onPlayerChangeSlot(player)
     if active() then enforceSide(player) end
 end
 
--- Dynamic slots have no stable airport ID before birth. Query the live
--- mission after spawn. Never interpolate player input into a Lua command.
-local query = "return IronCoastCheckSpawns and IronCoastCheckSpawns() or 'OK'"
+-- DCS owns native parking and dynamic spawn placement. Only enforce side.
 function hooks.onSimulationFrame()
     local now = sim.getRealTime()
     if now < nextCheck then return end
     nextCheck = now + 1
     if not active() then return end
-    for _, player in ipairs(network.get_player_list()) do enforceSide(player) end
-    local ok, result = pcall(network.dostring_in, "scripting", query)
-    if not ok or type(result) ~= "string" or (result ~= "OK" and result:sub(1,5) ~= "DENY ") then
-        ok, result = pcall(network.dostring_in, "mission", "return a_do_script([=[" .. query .. "]=])")
-    end
-    if not ok or type(result) ~= "string" then return end
-    local reason, pilot = result:match("^DENY ([^\n]+)\n(.+)$")
-    if not pilot then return end
-    local player
-    for _, pid in ipairs(network.get_player_list()) do
-        if network.get_player_info(pid, "name") == pilot then
-            if player then return end -- ambiguous display name
-            player = pid
+    for _, player in ipairs(network.get_player_list()) do
+        local present,side = pcall(network.get_slot,player)
+        -- The client picks a coalition before it has an aircraft slot.
+        -- Check both states during polling, outside the slot-change callback.
+        if present and tonumber(side) == 0 and network.get_coalition then
+            local ok, selected = pcall(network.get_coalition, player)
+            if ok and selected then side = selected end
         end
-    end
-    if player and tonumber((network.get_slot(player))) == 2 then
-        network.force_player_slot(player, 0, "")
-        network.send_chat_to(reason .. " 请动态出生到其他己方开放机场。", player)
+        if present and side~=nil then enforceSide(player,side) end
     end
 end
-
 function hooks.onMissionLoadBegin() nextCheck = 0 end
 sim.setUserCallbacks(hooks)
 report("loaded, red coalition and slot joins blocked")

@@ -4,45 +4,40 @@ do
     local serial = 0
     local opt, val, option = AirOps.id, AirOps.value, AirOps.option
     local fields = {}
-    local zoneRadius, scanPeriod = 15000, 15
+    local zoneRadius, scanPeriod = 55000, 15
     local function distance2(a,b)
         return (a.x-b.x)^2 + (a.z-b.z)^2
     end
 
-    -- One terrain survey per airport, never per aircraft or per simulation frame.
-    local function profile(site)
-        local c = site.base:getPoint()
+    -- Select the front-facing sector calculated by the Rust planner, then
+    -- account for live wind and terrain across both ends and the straight leg.
+    local function sectorAxis(site)
+        local c=site.base:getPoint()
         local enemy,nearest=nil,math.huge
-        for _,f in pairs(fields) do
-            if f.owner~=site.owner then
-                local pos=f.base:getPoint()
-                local d=distance2(pos,c)
-                if d<nearest then enemy,nearest=pos,d end
+        for _,other in pairs(fields) do
+            if other.owner~=site.owner then
+                local d=distance2(c,other.base:getPoint())
+                if d<nearest then enemy,nearest=other.id,d end
             end
         end
-        if not enemy then enemy=AirOps.home(3-site.owner).base:getPoint() end
-        -- Run the long leg across the nearest hostile approach. Offset the
-        -- centre away from local traffic and keep a terrain clearance floor.
-        local axis=math.atan2(enemy.z-c.z,enemy.x-c.x)
+        return Sectors[site.id].bearings[enemy] or 0
+    end
+    local function profile(site)
+        local c=site.base:getPoint()
+        local sector=Sectors[site.id]
+        local axis=sectorAxis(site)
         local angle=axis+math.pi/2
         local dx,dy=math.cos(angle),math.sin(angle)
-        local cx,cy=c.x+5700*math.cos(axis),c.z+5700*math.sin(axis)
-        local top=0
-        for i=-5,5 do
-            for j=-5,5 do
-                top=math.max(top,land.getHeight({x=c.x+i*3000,y=c.z+j*3000}))
-            end
-        end
-        -- Separate overlapping sectors, especially the three Tbilisi departures.
-        local alt=math.max(4200+((site.id-29)%3)*600, math.ceil((top+1500)/300)*300)
-        local wind=atmosphere.getWind({x=cx,y=alt,z=cy})
-        if wind.x*dx+wind.z*dy>0 then angle=angle+math.pi;dx,dy=-dx,-dy end
+        local cx,cy=c.x+Sectors.offset*math.cos(axis),c.z+Sectors.offset*math.sin(axis)
         local function along(m) return {x=cx+m*dx,y=cy+m*dy} end
-        local r={alt=alt,angle=angle,dx=dx,dy=dy,start=along(-7800),a=along(-7800),b=along(7800)}
-
-        return r
+        local a,b=along(-Sectors.halfLeg),along(Sectors.halfLeg)
+        local alt=math.floor(0.3048*(14000+2000*sector.layer)+0.5)
+        local floor=Airspace.legFloor(a,b,2300)
+        while alt<floor do alt=alt+1829 end
+        local wind=atmosphere.getWind({x=cx,y=alt,z=cy})
+        if wind.x*dx+wind.z*dy>0 then angle=angle+math.pi;dx,dy=-dx,-dy;a,b=b,a end
+        return {alt=alt,angle=angle,dx=dx,dy=dy,a=a,b=b,center={x=cx,z=cy}}
     end
-
     local calls = {"Enfield","Springfield","Uzi","Colt","Dodge","Ford","Chevy","Pontiac"}
     local function callFor(id,i)
         local prefix = 1+math.floor((id-12)/8)
@@ -50,21 +45,28 @@ do
         return {prefix,number,i,name=calls[prefix]..number..i}
     end
 
-    local function launch(site, capacity, now)
+    local function launch(site, capacity, now, batch)
+        local fleet=AirTasking.fleet
+        if fleet and not batch then
+            local f=fleet.take(fleet.pick(site,"CAP",capacity),"CAP")
+            if f then site.patrol=f end
+            return f
+        end
         serial = serial + 1
         local id, center = site.id, site.base:getPoint()
         local blue = site.owner == coalition.side.BLUE
         local nation = blue and country.id.USA or country.id.RUSSIA
         local types=AirLoads.types[site.owner].CAP
-        local kind=types[(id+(site.capCycle or 0))%#types+1]
+        local kind=batch and batch.kind or types[(id+(site.capCycle or 0))%#types+1]
+        local callId=batch and 11+batch.index or id
         local name = "Coast-CAP-" .. id .. "-" .. serial
         local r = profile(site)
         local alt = r.alt
         local point = {x=center.x, y=center.z}
-        local x, y = r.start.x, r.start.y
+        local x, y = r.a.x, r.a.y
         local units = {}
         for i=1,capacity do
-            local call = blue and callFor(id,i) or 500 + 2*id + i
+            local call = blue and callFor(callId,i) or 500 + 2*callId + i
             units[i] = {
                 type=kind, name=name .. "-" .. i, callsign=call,
                 skill="High", onboard_num=tostring(600 + 2*id + i), payload=AirLoads.payload("CAP",kind),
@@ -79,25 +81,23 @@ do
         -- The departure remains defensive. Join the local patrol after climb.
         local rules = {option(1,opt.roe,val.assigned), defend, option(3,opt.reaction,val.evade),
             option(4,opt.radar,val.search), option(5,opt.formation,val.echelonOpen)}
-        local joinX,joinZ=center.x-1.1*(r.a.x-center.x),center.z-1.1*(r.a.y-center.z)
-        local joinAlt=math.max(center.y+1600,AirOps.floorMSL(joinX,joinZ,1000))
         local orbit = {id="Orbit", enabled=true, auto=false, number=1,
             params={pattern="Race-Track", point=r.a, point2=r.b, altitude=alt, speed=155}}
         local data = {
             name=name, units=units, x=x, y=y, start_time=0, task="CAP", tasks={},
-            taskSelected=true, radioSet=true, frequency=blue and 263 or 128, modulation=0,
-            communication=true, hidden=false, uncontrolled=false,
+            taskSelected=true, radioSet=true, frequency=blue and RadioPlan.combat.blue or RadioPlan.combat.red, modulation=0,
+            communication=true, hidden=false,
             route={points={
-                AirOps.point(joinX,joinZ,joinAlt,175,rules),
                 AirOps.point(r.a.x,r.a.y,alt,155,{orbit}),
                 AirOps.point(r.b.x,r.b.y,alt,155),
             }},
         }
-        local f=AirOps.launch(site,site.owner,nation,data,false,now)
+        local f=AirOps.stage(site,site.owner,nation,data,false,now,{join=rules,batch=batch})
         if f then
-            f.orbit,f.rules,f.nextScan=orbit,rules,now+15
-            f.call=blue and callFor(id,1).name or tostring(501+2*id)
+            f.orbit,f.rules,f.nextScan,f.center=orbit,rules,now+15,r.center
+            f.call=blue and callFor(callId,1).name or tostring(501+2*callId)
             f.kind=kind
+            if batch then return f end
             site.capCycle=(site.capCycle or 0)+1
             site.patrol=f
         end
@@ -140,22 +140,28 @@ do
                 params={targetTypes={"Helicopters"},priority=1,maxDistEnabled=true,maxDist=25000}},
         }
     end
-    local function dispatch(site,enemy,n,role,now,kind,slot)
-        local blue=site.owner==coalition.side.BLUE
+    local function missionPlan(site,enemy,role,kind)
         local ground=role=="Watch" or role=="Strike"
         local home,dest=site.base:getPoint(),enemy.base:getPoint()
-        local angle=math.atan2(dest.z-home.z,dest.x-home.x)
-        local dx,dz=math.cos(angle),math.sin(angle)
-        -- Watch the friendly approach. Offensive searches are centred on the hostile field.
         local watch=role=="Watch"
         local intercept=role=="Intercept"
-        local center=watch and {x=home.x+14000*dx,z=home.z+14000*dz} or dest
+        -- Both defensive assignments use the screened sector, including
+        -- intercepts launched to support a different friendly airport.
+        local defended=watch and site or (intercept and enemy)
+        local angle=defended and sectorAxis(defended) or math.atan2(dest.z-home.z,dest.x-home.x)
+        local dx,dz=math.cos(angle),math.sin(angle)
+        local center=dest
+        if defended then
+            local p=defended.base:getPoint()
+            center={x=p.x+Sectors.offset*dx,z=p.z+Sectors.offset*dz}
+        end
         local offset=(watch or intercept) and 0 or (ground and 4000 or 12000)
         local function leg(m)
             return {x=center.x-offset*dx-m*dz,y=center.z-offset*dz+m*dx}
         end
-        local a,b=leg(-6000),leg(6000)
-        local alt=math.max(ground and 3200 or 6600,AirOps.floorMSL(a.x,a.y,1600),AirOps.floorMSL(b.x,b.y,1600))
+        local half=role=="Strike" and 9000 or (ground and 12000 or 20000)
+        local a,b=leg(-half),leg(half)
+        local alt=math.max(ground and 3200 or 8534,Airspace.legFloor(a,b,1600))
         local speed=(kind=="A-10A" or kind=="Su-25T") and 135 or 190
         local radius=role=="Strike" and 11000 or 22000
         local search={id="EngageTargetsInZone",enabled=true,auto=false,number=2,
@@ -169,6 +175,25 @@ do
         end
         local orbit={id="Orbit",enabled=true,auto=false,number=1,
             params={pattern="Race-Track",point=a,point2=b,altitude=alt,speed=speed}}
+        start.join=rules
+        return {AirOps.point(a.x,a.y,alt,speed,{orbit}),AirOps.point(b.x,b.y,alt,speed)},start,center,radius
+    end
+    local function dispatch(site,enemy,n,role,now,kind,slot,replacing)
+        local fleet=AirTasking.fleet
+        if fleet then
+            local f=fleet.take(fleet.pick(site,role,n,kind),role)
+            if not f then return end
+            if replacing then fleet.standDown(replacing) end
+            local _,_,center,radius=missionPlan(site,enemy,role,f.kind)
+            f.target,f.center,f.radius=role=="Watch" and site or enemy,center,radius
+            f.nextScan,f.redirect=now+15,true
+            return f
+        end
+        local blue=site.owner==coalition.side.BLUE
+        local watch,intercept=role=="Watch",role=="Intercept"
+        local ground=watch or role=="Strike"
+        local route,start,center,radius=missionPlan(site,enemy,role,kind)
+        start.replacing=replacing
         serial=serial+1
         local name="Coast-"..role.."-"..site.id.."-"..serial
         local units={}
@@ -177,13 +202,11 @@ do
                 callsign=blue and callFor(32+slot,i) or 600+slot*2+i,alt_type="BARO",
                 payload=AirLoads.payload(intercept and "Sweep" or role,kind)}
         end
-        local x,z=home.x+6000*dx,home.z+6000*dz
         local data={name=name,units=units,start_time=0,task=ground and "CAS" or "Fighter Sweep",tasks={},
-            taskSelected=true,radioSet=true,frequency=blue and 263 or 128,modulation=0,
-            communication=true,hidden=false,uncontrolled=false,
-            route={points={AirOps.point(x,z,math.max(alt,AirOps.floorMSL(x,z,1400)),speed,rules),
-                AirOps.point(a.x,a.y,alt,speed,{orbit}),AirOps.point(b.x,b.y,alt,speed)}}}
-        local f=AirOps.launch(site,site.owner,blue and country.id.USA or country.id.RUSSIA,data,false,now,start)
+            taskSelected=true,radioSet=true,frequency=blue and RadioPlan.combat.blue or RadioPlan.combat.red,modulation=0,
+            communication=true,hidden=false,
+            route={points=route}}
+        local f=AirOps.stage(site,site.owner,blue and country.id.USA or country.id.RUSSIA,data,false,now,start)
         if f then
             f.role,f.target,f.center,f.radius=role,watch and site or enemy,center,radius
             f.call=blue and units[1].callsign.name or tostring(units[1].callsign)
@@ -193,12 +216,31 @@ do
         return f
     end
 
-    function Patrol.extra(site)
-        local total=0
-        for _,f in pairs(commands[site.owner].flights) do
-            if f.base==site and not f.landed then total=total+(f.count or f.size) end
+    -- Preload the actual aircraft, weapons and native departure leg. The
+    -- live objective is assigned after departure, without respawning.
+    function Patrol.park(site,batch,now)
+        local n,kind,role=#batch.ready,batch.kind,batch.role
+        if role=="CAP" then return launch(site,n,now,batch) end
+        serial=serial+1
+        local blue=batch.side==coalition.side.BLUE
+        local name="Coast-"..role.."-"..site.id.."-"..serial
+        local units={}
+        for i=1,n do
+            units[i]={type=kind,name=name.."-"..i,skill="High",alt_type="BARO",
+                callsign=blue and callFor(11+batch.index,i) or 600+2*batch.index+i,
+                payload=AirLoads.payload(role,kind)}
         end
-        return total
+        local r=profile(site)
+        local orbit={id="Orbit",number=1,enabled=true,auto=false,params={
+            pattern="Race-Track",point=r.a,point2=r.b,altitude=r.alt,speed=155}}
+        local data={name=name,units=units,start_time=0,task=role=="Sweep" and "Fighter Sweep" or "CAS",
+            tasks={},taskSelected=true,radioSet=true,communication=true,modulation=0,
+            frequency=blue and RadioPlan.combat.blue or RadioPlan.combat.red,
+            route={points={AirOps.point(r.a.x,r.a.y,r.alt,155,{orbit}),AirOps.point(r.b.x,r.b.y,r.alt,155)}}}
+        local f=AirOps.stage(site,batch.side,blue and country.id.USA or country.id.RUSSIA,
+            data,false,now,{role=role,batch=batch})
+        if f then f.call=blue and units[1].callsign.name or tostring(units[1].callsign) end
+        return f
     end
     local aam=Weapon and Weapon.MissileCategory and Weapon.MissileCategory.AAM or 1
     local function armed(f)
@@ -218,14 +260,63 @@ do
         end
         return false
     end
+    local function threat(tracks,pos,radius,ground)
+        local n=0
+        for _,t in ipairs(tracks) do
+            if t.ground==ground and distance2(pos,t.pos)<=radius^2 then n=n+1 end
+        end
+        return math.min(n,6)
+    end
+    -- Cold alert pairs need a live radar plot at dispatch. The threatened
+    -- field can differ from the sector that was planned before engine start.
+    local function alertTarget(f)
+        local tracks=AirTasking.picture(f.owner)
+        local choice,best=nil,-math.huge
+        for _,t in pairs(fields) do
+            if t.owner==f.owner and t~=f.base then
+                local p=t.base:getPoint()
+                local count=threat(tracks,p,40000,false)
+                local d=AirOps.distance(f.base.base:getPoint(),p)
+                local score=count*15-d/4000
+                if count>0 and d<180000 and (score>best or (score==best and t.id<choice.id)) then
+                    choice,best=t,score
+                end
+            end
+        end
+        return choice
+    end
     local function maintain(f,now)
-        if not AirOps.poll(f,now) then return false end
-        if f.landed or f.reason then return true end
         local defend=f.role=="Watch" or f.role=="Intercept"
         local invalid=f.base.owner~=f.owner or (f.target.owner==f.owner)~=defend
+        local requested=now>=f.orderAt
+        local target
+        if f.staged then
+            f.withdrawn=invalid or (f.role=="Strike" and f.target.halt)
+            if f.role=="Intercept" and requested then
+                target=alertTarget(f)
+                requested=target~=nil
+            end
+        end
+        if not AirOps.poll(f,now,requested) then return false end
+        if f.started and target and target~=f.target then
+            f.target,f.key,f.redirect=target,"Intercept"..target.id,true
+        end
+        if f.landed or f.reason then return true end
         if not f.airborne then
-            if invalid then f.group:destroy(); AirTasking.release(f); return false end
+            if invalid and not f.batch then f.group:destroy(); AirTasking.release(f); return false end
             return true
+        end
+        -- Leave the native departure intact. Apply a new intercept route
+        -- only beyond the departure corridor, never on a parking stand.
+        if f.redirect and not invalid and f.joined and AirOps.distance(f.pos,f.base.base:getPoint())>=18000 then
+            local ctrl=f.group:getController()
+            if ctrl then
+                local route,start,center=missionPlan(f.base,f.target,f.role,f.kind)
+                table.insert(route,1,AirOps.point(f.pos.x,f.pos.z,f.pos.y,route[1].speed,start.enroute or start.join))
+                ctrl:setTask({id="Mission",params={airborne=true,route={points=route}}})
+                if f.batch then AirTasking.fleet.order(f,"mission",route[2]) end
+                f.center,f.redirect=center,nil
+            end
         end
         local dist=AirOps.distance(f.pos,f.center)
         if dist<=f.radius and not f.arrived then f.arrived=now end
@@ -243,29 +334,26 @@ do
         if reason then AirOps.rtb(f,reason,now) end
         return true
     end
-    local function threat(tracks,pos,radius,ground)
-        local n=0
-        for _,t in ipairs(tracks) do
-            if t.ground==ground and distance2(pos,t.pos)<=radius^2 then n=n+1 end
-        end
-        return math.min(n,6)
-    end
     -- Price all viable routes. Each objective can receive one flight of each
     -- role. A failed parking request falls through to another departure field.
     local function assign(side,r,now)
         local tracks=AirTasking.picture(side)
         r.contacts=#tracks
         local choices,used,active={},{},{Intercept=0,Sweep=0,Strike=0,Watch=0}
-        local slot=1
+        local slot,relocate=1,nil
         for i,f in pairs(r.flights) do
             if not f.reason and not f.landed then
                 used[f.role..f.target.id]=true
                 active[f.role]=active[f.role]+1
+                if f.staged and f.role=="Intercept" and not f.ticket and not alertTarget(f) then
+                    relocate={flight=f,index=i}
+                end
             end
         end
         while r.flights[slot] do slot=slot+1 end
         local function offer(s,t,role,score,n,axis)
             if used[role..t.id] or n<1 then return end
+            if AirTasking.fleet and not AirTasking.fleet.pick(s,role,n) then return end
             local key=role..t.id
             if now<(r.ready[key] or 0) then return end
             choices[#choices+1]={base=s,target=t,role=role,n=n,key=key,axis=axis,
@@ -274,11 +362,9 @@ do
         local air,ground=AirTasking.room(side,"Sweep"),AirTasking.room(side,"Strike")
         local intercept=AirTasking.room(side,"Intercept")
         for _,s in pairs(fields) do
-            local reserve=side==coalition.side.BLUE and 1 or 0
             local n=0
             if not s.halt and AirOps.available(s,side) then
-                local localCAP=math.max(s.capSize,Patrol.count(s))
-                n=math.min(2,s.capacity-(s.players or 0)-Patrol.extra(s)-localCAP-reserve)
+                n=2
             end
             if n>0 then
                 local home=s.base:getPoint()
@@ -288,8 +374,15 @@ do
                         local dest=t.base:getPoint()
                         local d=AirOps.distance(home,dest)
                         local contacts=threat(tracks,dest,40000,false)
-                        if contacts>0 and d>0 and d<180000 then
-                            offer(s,t,"Intercept",150+contacts*15-d/4000,math.min(n,intercept))
+                        if d>0 and d<180000 then
+                            -- Park a reserve pair after routine flights are assigned.
+                            local score=contacts>0 and 150+contacts*15-d/4000
+                                or -100-math.sqrt(t.front)/4000-d/4000
+                            -- An idle pair at the other end of the map must
+                            -- not consume the only alert allocation forever.
+                            local room=intercept
+                            if contacts>0 and room==0 and relocate then room=relocate.flight.count end
+                            offer(s,t,"Intercept",score,math.min(n,room))
                         end
                     else
                         local dest=t.base:getPoint()
@@ -326,10 +419,13 @@ do
                 tried[c.base]=true
                 local types=AirLoads.types[side][c.role=="Intercept" and "Sweep" or c.role]
                 local index=(r.sequence[c.role] or 0)%#types+1
-                local f=dispatch(c.base,c.axis or c.target,c.n,c.role,now,types[index],slot)
+                local swap=c.role=="Intercept" and intercept==0 and relocate
+                local f=dispatch(c.base,c.axis or c.target,c.n,c.role,now,types[index],slot,swap and swap.flight)
                 if f then
+                    if swap then r.flights[swap.index]=nil end
                     r.sequence[c.role],r.last[c.key]=index,now
                     f.key=c.key
+                    f.orderAt=math.max(r.opening,now+5)
                     r.flights[slot]=f
                     return
                 end
@@ -338,6 +434,7 @@ do
     end
     function Patrol.retire(site)
         if site.patrol then
+            site.patrol.withdrawn=true
             retired[site.patrol]=true
             site.patrol=nil
         end
@@ -363,10 +460,14 @@ do
     end
     function Patrol.report(side,detail)
         local r,n,max=commands[side],AirTasking.count(side),AirTasking.limits[side]
-        local rows={string.format("AI 在勤 %d/%d  空中 %d  备用 %d  整备 %d",
-            n.total,max.total,n.airborne,n.reserve,n.servicing)}
+        local rows={string.format("AI 在册 %d/%d  冷机 %d  空中 %d  备用 %d  整备 %d",
+            n.total,max.total,n.staged,n.airborne,n.reserve,n.servicing)}
+        if n.lost then
+            rows[1]=string.format("AI 编制 %d  冷机 %d  空中 %d  整备 %d  损失 %d  待安置 %d",
+                max.total,n.parked,n.airborne,n.servicing,n.lost,n.pending)
+        end
         if detail then
-            rows[2]=string.format("在勤 / 备用   制空 %d/%d   对地 %d/%d   支援 %d/%d",
+            rows[2]=string.format("在册 / 备用   制空 %d/%d   对地 %d/%d   支援 %d/%d",
                 n.air,max.air-n.air-n.held.air,n.ground,max.ground-n.ground-n.held.ground,
                 n.support,max.support-n.support-n.held.support)
             rows[3]=string.format("本场巡逻 %d  Link 16 配置 %d  共享目标 %d",n.CAP,n.linked,r.contacts or 0)
@@ -378,7 +479,26 @@ do
         return table.concat(rows,"\n")
     end
 
-    -- Reserve one defender per field first, then pair the closest sectors.
+    -- Ownership determines front distance. Reuse that order as actual
+    -- aircraft move to alternates, are serviced or are lost.
+    local priority={}
+    function Patrol.allocate()
+        for side,sites in pairs(priority) do
+            local limit=AirTasking.limits[side]
+            local cap=math.min(limit.air,limit.cap)
+            local left=cap
+            for i,s in ipairs(sites) do
+                s.capSize=0
+                if left>0 and not s.halt and AirOps.available(s,side)
+                    and (s.patrol or not AirTasking.fleet or AirTasking.fleet.pick(s,"CAP",2)) then
+                    -- Offer pairs only when there is room after giving each
+                    -- field a single. Never merge distinct parked groups.
+                    s.capSize=i<=cap-#sites and 2 or 1
+                    left=left-s.capSize
+                end
+            end
+        end
+    end
     function Patrol.plan()
         for side=1,2 do
             local sites={}
@@ -397,12 +517,9 @@ do
                 if a.front==b.front then return a.id<b.id end
                 return a.front<b.front
             end)
-            local limit=AirTasking.limits[side]
-            local cap=math.min(limit.air,limit.cap)
-            for i,s in ipairs(sites) do
-                s.capSize=i>cap and 0 or (i<=cap-#sites and 2 or 1)
-            end
+            priority[side]=sites
         end
+        Patrol.allocate()
     end
     local function logCombat(_,event)
         if not event or not event.initiator then return end
@@ -423,7 +540,7 @@ do
         end
         fields={}
         for side=1,2 do
-            commands[side]={flights={},sequence={},ready={},last={},next=timer.getTime()+180}
+            commands[side]={flights={},sequence={},ready={},last={},next=timer.getTime(),opening=timer.getTime()+180}
         end
         for _,s in ipairs(sites) do fields[s.id]=s end
         Patrol.plan()
@@ -453,7 +570,7 @@ do
         local f=site.patrol
         if not f then
             if site.capSize==0 or site.halt or site.closed then return 0 end
-            local n=math.min(site.capSize,AirTasking.room(site.owner,"CAP"),(site.capacity or 0)-(site.players or 0)-Patrol.extra(site))
+            local n=math.min(site.capSize,AirTasking.room(site.owner,"CAP"))
             if n>0 and now>=(site.nextLaunch or 0) and AirOps.available(site,site.owner) then
                 site.nextLaunch=now+20
                 local ok,err=pcall(launch,site,n,now)
@@ -461,7 +578,10 @@ do
             end
             return Patrol.count(site)
         end
-        if not AirOps.poll(f,now) then
+        if f.staged then
+            f.withdrawn=site.capSize==0
+        end
+        if not AirOps.poll(f,now,site.capSize>0) then
             site.nextLaunch=now+5
             site.patrol=nil
             return 0
@@ -485,12 +605,12 @@ do
         end
         if reason then
             AirOps.rtb(f,reason,now)
-        elseif far>22000^2 and not f.recalled and now-f.takeoff>120 then
+        elseif far>75000^2 and not f.recalled and now-f.takeoff>120 then
             local ctrl=f.group:getController()
             ctrl:setOption(opt.roe,val.returnFire)
             ctrl:setTask(f.orbit)
             f.recalled=true
-        elseif f.recalled and far<11000^2 then
+        elseif f.recalled and distance2(f.center,f.pos)<30000^2 then
             local tasks={}
             for i,v in ipairs(f.rules) do tasks[i]=v end
             tasks[#tasks+1]={id="Orbit",enabled=true,auto=false,number=#tasks+1,params=f.orbit.params}
@@ -500,7 +620,7 @@ do
             f.phase="分批离地"
         elseif f.pos.y<f.orbit.params.altitude-500 then
             f.phase="集合爬升"
-        elseif far<=zoneRadius^2 then
+        elseif distance2(f.center,f.pos)<=35000^2 then
             if not f.onStation then
                 f.onStation=now
                 AirOps.log(f.name.." patrol "..site.name.." altitude="..math.floor(f.pos.y))

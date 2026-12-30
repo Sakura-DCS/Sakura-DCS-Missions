@@ -1,7 +1,7 @@
 return {
 [501] = {
 ["coalition"] = "blue",
-["dynamicSpawn"] = false,
+["dynamicSpawn"] = true,
 ["allowHotStart"] = true,
 ["dynamicCargo"] = false,
 ["unlimitedAircrafts"] = true,

@@ -12,12 +12,17 @@ do
             t.slots[i]={index=i,ready=0}
         end
     end
-    track(BLUE,"预警","E-3A","Overlord",252.5,-304000,862000,9144,185,65000)
-    track(RED,"预警","A-50",700,132.5,-55000,223000,9000,185,70000)
-    track(BLUE,"软管","KC135MPRS","Shell",253,-340000,887000,6096,160,78000,41,"SHL")
-    track(RED,"软管","IL-78M",710,133,-95000,242000,6096,160,82000,43,"ILM")
-    track(BLUE,"硬管","KC-135","Texaco",254,-365000,890000,7315,170,78000,42,"TEX")
-    track(RED,"硬管","KC-135","Texaco",134,-125000,244000,7315,170,78000,44,"TXR")
+    local radio=RadioPlan
+    track(BLUE,"预警","E-3A","Overlord",radio.awacs.blue,-304000,862000,9144,185,65000)
+    track(RED,"预警","A-50",700,radio.awacs.red,-55000,223000,9144,185,70000)
+    local function tanker(side,role,kind,call,mhz,alt,speed,fuel,channel,ident)
+        local area=Sectors.tankers[ident]
+        track(side,role,kind,call,mhz,area.x,area.z,alt,speed,fuel,channel,ident)
+    end
+    tanker(BLUE,"软管","KC135MPRS","Shell",radio.drogue.blue,6096,160,78000,41,"SHL")
+    tanker(RED,"软管","IL-78M",710,radio.drogue.red,6096,160,82000,43,"ILM")
+    tanker(BLUE,"硬管","KC-135","Texaco",radio.boom.blue,7315,170,78000,42,"TEX")
+    tanker(RED,"硬管","KC-135","Texaco",radio.boom.red,7315,170,78000,44,"TXR")
     local function callsign(t,i)
         if type(t.call)=="number" then return t.call+i end
         return {t.call=="Shell" and 3 or 1,i,1,name=t.call..i.."1"}
@@ -93,7 +98,8 @@ do
     local function legs(t,alt)
         local wind=atmosphere.getWind({x=t.x,y=alt,z=t.y})
         local dx,dz=t.dx or 0,t.dz or 1
-        local leg=wind.x*dx+wind.z*dz>0 and -29000 or 29000
+        local half=t.awacs and 29000 or Sectors.tankers[t.ident].leg
+        local leg=wind.x*dx+wind.z*dz>0 and -half or half
         return {x=t.x-leg*dx,y=t.y-leg*dz},{x=t.x+leg*dx,y=t.y+leg*dz}
     end
     local function orbit(t,alt,order)
@@ -121,49 +127,80 @@ do
         tasks[#tasks+1]=orbit(t,t.alt,#tasks+1)
         return {id="ComboTask",params={tasks=tasks}}
     end
-    local function launchFrom(t,slot,now,opening,base)
+    -- DCS AI.Option.Air.id.SILENCE. Either parked airframe may have to
+    -- take the first watch, so neither gets a service task at engine start.
+    local silence=7
+    local function launchFrom(t,slot,now,base,batch)
         if not AirOps.available(base,t.side) then return end
         local nation=t.side==BLUE and country.id.USA or country.id.RUSSIA
         if t.side==RED and t.kind=="KC-135" then nation=country.id.CJTF_RED or 81 end
         serial=serial+1
         local name=(t.awacs and "Coast-AWACS-" or "Coast-Tanker-")..t.side.."-"..serial
-        local alt=t.alt+(t.active and 610 or 0)
+        local relief=batch and slot.index==2 or not batch and t.active~=nil
+        local alt=t.alt+(relief and 610 or 0)
         local a,b=legs(t,alt)
-        local start=base.base:getPoint()
-        -- Leave room for a heavy to climb even when the upwind end of the
-        -- racetrack is almost over the departure field.
-        local x,z=(start.x+a.x)/2,(start.z+a.y)/2
-        if (x-start.x)^2+(z-start.z)^2 < 20000^2 then
-            x,z=start.x+(t.side==BLUE and -21000 or 21000),start.z+11000
-        end
-        local gate=AirOps.point(x,z,math.max(AirOps.floorMSL(x,z,1200),start.y+2200),155)
         local data={name=name,task=t.awacs and "AWACS" or "Refueling",taskSelected=true,
-            tasks={},start_time=0,hidden=false,uncontrolled=false,radioSet=true,
+            tasks={},start_time=0,hidden=false,radioSet=true,
             communication=true,modulation=0,frequency=t.mhz,
             units={{name=name.."-1",type=t.kind,skill="High",alt_type="BARO",
                 callsign=callsign(t,slot.index),onboard_num=tostring(710+serial%200),
                 payload={pylons={},gun=100,fuel=t.fuel,flare=60,chaff=120}}},
-            route={points={gate,AirOps.point(a.x,a.y,alt,t.speed,{orbit(t,alt,1)}),
+            route={points={AirOps.point(a.x,a.y,alt,t.speed,{orbit(t,alt,1)}),
                 AirOps.point(b.x,b.y,alt,t.speed)}}}
-        -- DCS applies the AWACS enroute task at the departure waypoint.
-        -- A relief must not assume the active radio until the handover.
-        local start={opening=opening}
-        if t.awacs and not t.active then start.enroute=service(t) end
-        slot.flight=AirOps.launch(base,t.side,nation,data,true,now,start)
+        local start={batch=batch}
+        if batch then
+            start.enroute={AirOps.option(1,silence,true)}
+        elseif t.awacs and not t.active then
+            start.enroute=service(t)
+        end
+        slot.flight=AirOps.stage(base,t.side,nation,data,true,now,start)
         if slot.flight then
+            slot.flight.call=label(t,slot.index)
             slot.flight.alt=alt
             slot.flight.version=t.version
-            slot.flight.silent=t.awacs and t.active~=nil
+            slot.flight.silent=batch~=nil or (t.awacs and t.active~=nil)
             AirOps.log(name.." "..t.kind.." "..label(t,slot.index).." "..t.mhz.." MHz"..
-                (start.enroute and " AWACS enroute" or ""))
+                (batch and " parked" or start.enroute and " AWACS enroute" or ""))
         end
     end
-    local function launch(t,slot,now,opening)
+    function Awacs.park(site,batch,now)
+        for _,t in ipairs(tracks) do
+            if t.side==batch.side and t.kind==batch.kind and t.slots[batch.slot] then
+                local parked={index=batch.slot}
+                launchFrom(t,parked,now,site,batch)
+                return parked.flight
+            end
+        end
+    end
+    local function takeSupport(t,slot,now)
+        -- If the preferred airframe has been lost or its field is closed,
+        -- try the other call sign without creating another aircraft.
+        for _=1,2 do
+            if not slot.flight and now>=slot.ready then
+                local f=AirTasking.fleet.takeSupport(t.side,t.kind,slot.index)
+                if f then
+                    slot.flight=f
+                    f.alt=t.alt+(t.active and 610 or 0)
+                    f.pendingRoute=true
+                    return
+                end
+            end
+            slot=t.slots[3-slot.index]
+        end
+    end
+    local function launch(t,slot,now)
+        if AirTasking.fleet then return takeSupport(t,slot,now) end
         slot.ready=now+25
-        if not t.awacs then return launchFrom(t,slot,now,opening,AirOps.home(t.side)) end
+        if not t.awacs then
+            local home=AirOps.home(t.side)
+            if AirOps.available(home,t.side) and not home.halt then
+                launchFrom(t,slot,now,home)
+                if slot.flight then return end
+            end
+        end
         local candidates={}
         for _,s in ipairs(fields) do
-            if AirOps.available(s,t.side) and AirfieldData[s.id].length_m>=2400
+            if AirOps.available(s,t.side)
                 and not s.halt and (s.nearby or 0)==0 then
                 local p=s.base:getPoint()
                 local score=AirOps.distance(p,{x=t.x,z=t.y})
@@ -176,7 +213,7 @@ do
             return a.score<b.score
         end)
         for _,c in ipairs(candidates) do
-            launchFrom(t,slot,now,opening,c.site)
+            launchFrom(t,slot,now,c.site)
             if slot.flight then return end
         end
     end
@@ -201,18 +238,27 @@ do
         local ok,err=pcall(ctrl.setCommand,ctrl,cmd)
         if not ok then env.warning("[IronAir] "..f.name.." TACAN "..tostring(err)) end
     end
+    local function standDown(t,f)
+        if not f.group:isExist() then return end
+        if AirTasking.fleet then
+            local ctrl=f.group:getController()
+            if ctrl then ctrl:setOption(silence,true) end
+        end
+        beacon(t,f,false)
+    end
     local function activate(t,slot,now)
         local f=slot.flight
         local ctrl=f.group:getController()
         if not ctrl then return end
         local old=t.active and t.active.flight
-        ctrl:setTask(station(t))
         if old and old~=f then
-            beacon(t,old,false)
+            standDown(t,old)
             AirOps.rtb(old,"换班",now)
         end
+        if AirTasking.fleet then ctrl:setOption(silence,false) end
+        ctrl:setTask(station(t))
         beacon(t,f,true)
-        f.silent=false
+        f.silent,f.pendingRoute=false,nil
         f.phase,f.since,f.check,f.alt="值班",now,now+180,t.alt
         t.active=slot
         local msg=t.role.."在位  "..label(t,slot.index).."  "..t.mhz.." MHz AM"
@@ -220,29 +266,44 @@ do
         trigger.action.outTextForCoalition(t.side,msg,10,false)
         AirOps.log(f.name.." on station "..msg)
     end
-    local function update(t,now,opening)
+    -- Park the relief ahead of its duty change. Recheck duty and fuel
+    -- independently at each dispatch decision, including after a loss.
+    local function needed(t,now,prepare)
+        local current=t.active and t.active.flight
+        return not current or current.fuel<=(prepare and 0.55 or 0.46)
+            or now-current.since>=(t.awacs and 9600 or 4500)-(prepare and 600 or 0)
+    end
+    local function update(t,now)
         if t.awacs then plan(t,now) end
         local inbound,ready=nil,nil
-        for _,s in ipairs(t.slots) do
+        -- Sample the current watch first, even if the primary airframe is
+        -- the relief. Both call signs use the same current fuel reading.
+        local first=t.active and t.active.index or 1
+        for i=1,2 do
+            local s=t.slots[i==1 and first or 3-first]
             local f=s.flight
             if f then
-                if not AirOps.poll(f,now) then
-                    s.ready=now+AirOps.turnaround(f)
+                if not AirOps.poll(f,now,needed(t,now,false)) then
+                    -- Fixed airframes have their own repair / loss state.
+                    s.ready=AirTasking.fleet and now or now+AirOps.turnaround(f)
                     s.flight=nil
-                elseif t.awacs and not f.airborne and f.held then
-                    f.group:destroy()
-                    AirTasking.release(f)
-                    s.flight,s.ready=nil,now
                 elseif not f.reason and f.airborne and not f.landed then
                     if f.health<0.85 or f.fuel<AirOps.reserve(f) then
                         AirOps.rtb(f,f.health<0.85 and "受损" or "低油",now)
-                    elseif (f.version~=t.version or (f.silent and not t.active)) and f.pos.y>=2000 then
+                    elseif f.pendingRoute and inZone(t,f) then
+                        activate(t,s,now)
+                    elseif (f.pendingRoute or f.version~=t.version or (f.silent and not t.active)) and f.pos.y>=2000 then
                         local ctrl=f.group:getController()
                         if ctrl then
-                            -- A relief stays radio silent at its offset altitude.
+                            -- Leave the original takeoff and climb intact.
+                            -- A tanker serves only on station. An AWACS may
+                            -- start reporting on climb if no watch is active.
                             f.silent=t.active~=nil and t.active~=s
                             if not f.silent then f.alt=t.alt end
-                            ctrl:setTask(f.silent and orbit(t,f.alt,1) or station(t))
+                            local quiet=f.silent or (not t.awacs and t.active~=s)
+                            if AirTasking.fleet then ctrl:setOption(silence,quiet) end
+                            ctrl:setTask(quiet and orbit(t,f.alt,1) or station(t))
+                            f.pendingRoute=nil
                             f.version,f.check,f.phase=t.version,now+300,"转场"
                         end
                     elseif t.active==s then
@@ -259,7 +320,7 @@ do
                     end
                 end
                 if t.active==s and (not s.flight or f.reason or f.landed) then
-                    if s.flight then beacon(t,f,false) end
+                    if s.flight then standDown(t,f) end
                     t.active=nil
                 end
             end
@@ -269,16 +330,13 @@ do
             if f and not f.reason and not f.landed and s~=t.active then inbound=s end
             if not f and now>=s.ready and (not ready or s.ready<ready.ready) then ready=s end
         end
-        local current=t.active and t.active.flight
-        -- Start the relief while the outgoing aircraft is still providing service.
-        local due=current and (current.fuel<=0.46 or now-current.since>=(t.awacs and 9600 or 4500))
-        if ready and not inbound and (not current or due) then
-            launch(t,ready,now,opening)
+        if ready and not inbound and needed(t,now,true) then
+            launch(t,ready,now)
         end
     end
-    function Awacs.update(now,opening)
+    function Awacs.update(now)
         for _,t in ipairs(tracks) do
-            local ok,err=pcall(update,t,now,opening)
+            local ok,err=pcall(update,t,now)
             if not ok and now>=(t.retryLog or 0) then
                 env.warning("[IronAir] "..t.kind.." "..tostring(err))
                 t.retryLog=now+60
@@ -287,7 +345,12 @@ do
     end
     function Awacs.init(sites)
         fields=sites
-        Awacs.update(timer.getTime(),true)
+        local now=timer.getTime()
+        if AirTasking.fleet then
+            for _,t in ipairs(tracks) do if t.awacs then plan(t,now) end end
+        else
+            Awacs.update(now)
+        end
     end
     function Awacs.count(radar)
         local active,total,air=0,0,0
@@ -310,7 +373,12 @@ do
             if t.side==side and t.awacs==radar then
                 rows[#rows+1]=string.format("%s %s  %.3f MHz AM  %d m",t.role,t.kind,t.mhz,t.alt)
                 if radar and side==BLUE then rows[#rows+1]="F-14 Link 4A  ON / TAC，按膝板选择 E-3A 链路频率" end
-                if t.channel then rows[#rows+1]="值班台 TACAN "..t.channel.."Y "..t.ident end
+                if t.channel then
+                    local anchor=AirOps.home(t.side)
+                    local delta=t.x-anchor.base:getPoint().x
+                    rows[#rows+1]=string.format("TACAN %dY %s · %s以南约 %.0f km，东西向 58 km（网格）",
+                        t.channel,t.ident,anchor.label,-delta/1000)
+                end
                 if coord and coord.LOtoLL then
                     local lat,lon=coord.LOtoLL({x=t.x,y=t.alt,z=t.y})
                     rows[#rows+1]=string.format("航线中心 N %.3f E %.3f  |  %d kt TAS",lat,lon,t.speed*1.94384)
@@ -318,7 +386,8 @@ do
                 for _,s in ipairs(t.slots) do
                     local f=s.flight
                     local delay=math.ceil((s.ready-timer.getTime())/60)
-                    local status=f and f.phase or (delay>0 and "待命/整备 "..delay.." 分钟" or "地面预备")
+                    local status=f and f.phase or (delay>0 and "待命/整备 "..delay.." 分钟"
+                        or AirTasking.fleet and "未派遣" or "地面预备")
                     if f and radar then status=status.."  出发场 "..f.base.label end
                     if f and f.fuel then status=status..string.format(" 余油 %d%%",f.fuel*100) end
                     if f and f.airCount>0 then

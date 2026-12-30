@@ -13,7 +13,7 @@ do
         return (role=="Strike" or role=="Watch") and "ground" or "air"
     end
     function AirTasking.count(side)
-        local n={air=0,ground=0,support=0,total=0,CAP=0,Sweep=0,Intercept=0,linked=0,airborne=0,servicing=0,held={air=0,ground=0,support=0}}
+        local n={air=0,ground=0,support=0,total=0,CAP=0,Sweep=0,Intercept=0,linked=0,airborne=0,staged=0,servicing=0,held={air=0,ground=0,support=0}}
         for f in pairs(roster) do
             if f.owner==side then
                 local size=f.count or f.size
@@ -21,8 +21,15 @@ do
                 n[key],n.total=n[key]+size,n.total+size
                 if key=="air" then n[f.role]=n[f.role]+size end
                 n.airborne=n.airborne+(f.airCount or 0)
+                if f.staged then n.staged=n.staged+size end
                 if f.link then n.linked=n.linked+size end
             end
+        end
+        if AirTasking.fleet then
+            local stock=AirTasking.fleet.stats(side)
+            n.reserve,n.servicing,n.held=stock.ready,stock.service,stock.held
+            n.lost,n.pending,n.parked=stock.lost,stock.pending,stock.parked
+            return n
         end
         local queue=service[side]
         local now=timer.getTime()
@@ -47,6 +54,7 @@ do
         return math.max(0,free)
     end
     function AirTasking.register(f) roster[f]=true end
+    function AirTasking.active() return pairs(roster) end
     function AirTasking.service(f,size,ready)
         if size>0 then
             local queue=service[f.owner]

@@ -1,8 +1,8 @@
--- Place facilities on dry ground beside each DCS runway, outside aircraft stands.
+-- Place defenders on dry ground clear of native runways and aircraft stands.
 local SiteLayout = {}
 do
     local occupied = {}
-    function SiteLayout.prepare(site, spec, templates)
+    function SiteLayout.prepare(site, spec)
         local base = site.base
         local center = base:getPoint()
         local strips = base:getRunways() or {}
@@ -47,24 +47,15 @@ do
                     return p
                 end
             end
-            error("No clear facility position at "..site.name.." #"..i)
-        end
-        for i=1,spec.hangars do
-            local p = position(i)
-            local name = "Hangar-"..site.id.."-"..i
-            templates[name]={name=name,category="Fortifications",type="Hangar B",
-                shape_name="angar_b",x=p[1],y=p[2],heading=axis,rate=100}
+            error("No clear defender position at "..site.name.." #"..i)
         end
         spec.aa, site.positions = {}, {}
-        for i=1,3 do spec.aa[i]=position(spec.hangars+i) end
-        site.position = position
+        for i=1,3 do spec.aa[i]=position(i) end
         if spec.owner=="RED" then
-            for i=2,8 do site.positions[i]=position(spec.hangars+2+i) end
-            -- Reserve distinct positions so the new garrison never spawns
-            -- on the previous owner's destroyed hangars or AA vehicles.
-            site.replacements = {hangars={}, aa={}}
-            for i=1,spec.hangars do site.replacements.hangars[i]=position(spec.hangars+10+i) end
-            for i=1,3 do site.replacements.aa[i]=position(2*spec.hangars+10+i) end
+            for i=2,8 do site.positions[i]=position(2+i) end
+            -- Keep the new garrison clear of the previous owner's wrecks.
+            site.replacements = {aa={}}
+            for i=1,3 do site.replacements.aa[i]=position(10+i) end
         end
     end
 end

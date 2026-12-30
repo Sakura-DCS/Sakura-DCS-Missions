@@ -18,7 +18,7 @@ assert(#sequence==21)
 for _,side in ipairs({"blue","red"}) do
     for _,nation in ipairs(m.coalition[side].country) do
         nation.ship=data[nation.name.."-ship"]
-        -- DCS creates player aircraft at the selected airport.
+        -- DCS creates player aircraft at the selected airport or ship.
         nation.plane={group={}}
         if nation.ship then
             local id = nation.ship.group[1].units[1].unitId
@@ -27,26 +27,32 @@ for _,side in ipairs({"blue","red"}) do
         end
     end
 end
-radios(m,fields,data.radios)
+radios(fields,data.radios,data.brief)
 m.weather,m.date,m.start_time=scenario.weather,scenario.date,scenario.start
--- DCS uses optview_allies for Fog of War. Keep this override local to Iron Coast.
-rules.optionsView="optview_allies"
+-- F2 cycles units visible under the F10 policy. Fog of War includes
+-- detected enemies, so use Allies Only for own and friendly aircraft.
+rules.optionsView="optview_onlyallies"
 rules.externalViews=true
--- Native radio menus suppress absent flight/wingman recipients in Easy
--- Communication. Scope auto-tuning to this mission, not all server missions.
-rules.easyCommunication=true
+-- Realistic tuning and no assistant voice cues. Native ATC and AWACS stay on.
+rules.easyCommunication=false
+rules.radio=false
 m.forcedOptions=rules
-local difficulty={map=true}
+-- DCS's coalition picker reads spectatorExternalViews from mission options.
+-- Unlike externalViews, this is not an enforceable mission difficulty key.
+local difficulty={map=true,spectatorExternalViews=false}
 for k,v in pairs(rules) do if k~="accidental_failures" then difficulty[k]=v end end
-local options={difficulty=difficulty,miscellaneous={accidental_failures=rules.accidental_failures}}
+local options={difficulty=difficulty,miscellaneous={
+    accidental_failures=rules.accidental_failures,
+    f5_nearest_ac=false,f11_free_camera=false,f10_awacs=true,
+}}
 local brief=data.brief
 brief.DictKey_descriptionText_2=brief.DictKey_descriptionText_2.."\n\n五、本局天气与时间\n"..
     table.concat({scenario.clock,scenario.summary,scenario.note},"\n")
 local info={}
 for _,k in ipairs({"start","clock","log","summary","note"}) do info[k]=scenario[k] end
-local prefix={}
+local prefix={"local Sectors = "..encode(data.airspace)}
 for _,pair in ipairs({{"HeavyStands",data.stands},{"MissionTitle",brief.DictKey_sortie_1},{"AirfieldData",airports},
-    {"Scenario",info},{"FieldConfig",config},{"FieldOrder",sequence}}) do
+    {"Scenario",info},{"FieldConfig",config},{"FieldOrder",sequence},{"RadioPlan",data.radios}}) do
     prefix[#prefix+1]="local "..pair[1].." = "..encode(pair[2])
 end
 return {mission="mission = "..encode(m), options="options = "..encode(options),

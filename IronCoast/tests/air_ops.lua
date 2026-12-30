@@ -1,7 +1,5 @@
 -- Run from IronCoast with Lua 5.1. DCS native controller and aircraft states are mocked.
-local function module(name)
-    return assert(loadstring(assert(io.open(name..".lua")):read("*a").."\nreturn "..name))()
-end
+local module=dofile("tests/source.lua").module
 local now,groups,warnings = 0,{},{}
 timer={getTime=function() return now end}
 env={info=function() end,warning=function(s) warnings[#warnings+1]=s end}
@@ -12,39 +10,74 @@ Group={Category={AIRPLANE=0}}
 country={id={USA=2,RUSSIA=0,CJTF_RED=81}}
 coalition={side={BLUE=2,RED=1}}
 HeavyStands=dofile("data/stands.lua")
+RadioPlan=dofile("data/radios.lua")
+Sectors=dofile("data/airspace.lua")
+Airspace=module("Airspace")
 AirfieldData={}
 local spec=dofile("data/fields.lua")
 local fields,byId={},{}
 for i,s in pairs(spec) do
-    local site={name="base"..i,label="test"..i,id=i,owner=s.owner=="BLUE" and 2 or 1,capacity=s.hangars}
+    local site={name="base"..i,label="test"..i,id=i,owner=s.owner=="BLUE" and 2 or 1}
     fields[s.rank],byId[i]=site,site
     AirfieldData[i]={length_m=2800}
     local pos={x=-315000+12000*(i-29),z=896000,y=500}
     site.base={
         getCoalition=function() return site.owner end,
         getPoint=function() return pos end,
+        getRunways=function() return {{course=0,position=pos,length=2800,width=45}} end,
         getParking=function()
             local p={}
-            for j=0,12 do p[j+1]={Term_Index=j,Term_Type=104,vTerminalPos={x=pos.x+60*j,y=500,z=pos.z}} end
+            -- The mock apron must be clear of the runway. Offer a shelter
+            -- beyond the first open stands at one of the patrol bases.
+            for j=0,12 do
+                p[j+1]={Term_Index=j,Term_Type=i==30 and j==12 and 68 or 104,
+                    vTerminalPos={x=pos.x+60*j,y=500,z=pos.z+150}}
+            end
+            for _,xy in ipairs(HeavyStands[i]) do
+                p[#p+1]={Term_Index=100+#p,Term_Type=104,vTerminalPos={x=xy[1],y=500,z=xy[2]}}
+            end
+            -- Runway starts and helicopter pads do not add fixed-wing capacity.
+            p[#p+1]={Term_Index=90,Term_Type=16,vTerminalPos=pos}
+            p[#p+1]={Term_Index=91,Term_Type=40,vTerminalPos={x=pos.x,y=500,z=pos.z-150}}
             return p
         end
     }
 end
 
+local function initAirfields(sites)
+    AirOps.init(sites)
+    for _,s in ipairs(sites) do
+        -- Airspace indexes the native apron by terminal ID, including zero.
+        local capacity=0
+        for _ in pairs(s.apron) do capacity=capacity+1 end
+        assert(capacity==13+#HeavyStands[s.id] and not s.apron[90] and not s.apron[91])
+        s.capacity=capacity
+    end
+end
+
 function coalition.addGroup(nation,cat,data)
+    assert(data.uncontrolled and not data.lateActivation)
     local ctrl={options={},commands={}}
-    function ctrl:setCommand(cmd) self.commands[#self.commands+1]=cmd end
-    function ctrl:setTask(task) self.task=task end
-    function ctrl:setOption(id,v) self.options[id]=v end
-    function ctrl:setOnOff(v) self.on=v end
-    local g={data=data,ctrl=ctrl,units={},alive=true}
-    function g:getController() return ctrl end
+    local g={data=data,ctrl=ctrl,units={},alive=true,born=now}
+    function ctrl:setCommand(cmd)
+        if cmd.id=="Start" then
+            assert(g.alive and not g.started and #self.commands==0 and type(cmd.params)=="table")
+            g.started=now
+        end
+        assert(g.started)
+        self.commands[#self.commands+1]=cmd
+    end
+    function ctrl:setTask(task) assert(g.started); self.task=task end
+    function ctrl:setOption(id,v) assert(g.started); self.options[id]=v end
+    function g:getController() assert(now>=self.born+5); return ctrl end
     function g:isExist() return g.alive end
     function g:getUnits() return g.units end
     function g:destroy() self.alive=false end
     for _,row in ipairs(data.units) do
         assert(row.skill=="High" and row.speed==0 and row.parking~=nil)
+        assert(row.parking_landing==row.parking)
         local u={air=false,fuel=1,speed=0,point={x=row.x,y=row.alt,z=row.y}}
+        function u:getName() return row.name end
         function u:getFuel() return self.fuel end
         function u:getVelocity() return {x=self.speed,y=0,z=0} end
         function u:getPoint() return self.point end
@@ -57,6 +90,18 @@ function coalition.addGroup(nation,cat,data)
     local dep=data.route.points[1]
     assert(dep.type=="TakeOffParking" and dep.action=="From Parking Area" and dep.airdromeId)
     assert(dep.task.params.tasks[1].params.action.params.name==6)
+    local points=data.route.points
+    assert(points[2].name=="DEP-CLIMB" and points[3].name=="DEP-EXIT")
+    assert(points[2].alt<points[3].alt and points[3].alt<points[4].alt)
+    local opts=dep.task.params.tasks
+    assert(opts[4].params.action.params.value==0 and opts[5].params.action.params.value==false)
+    assert(points[4].task.params.tasks[1].params.pattern=="Race-Track")
+    if data.task=="CAP" then
+        local a,b=points[4],points[5]
+        local c=byId[dep.airdromeId].base:getPoint()
+        assert(math.abs(math.sqrt((a.x-b.x)^2+(a.y-b.y)^2)-42000)<1)
+        assert(math.abs(AirOps.distance(c,{x=(a.x+b.x)/2,z=(a.y+b.y)/2})-42000)<1)
+    end
     groups[#groups+1]=g
     return g
 end
@@ -69,13 +114,25 @@ end
 AirLoads=module("AirLoads")
 AirOps=module("AirOps")
 local Patrol,Awacs=module("Patrol"),module("Awacs")
-AirOps.init(fields)
+initAirfields(fields)
 Patrol.init(fields)
 Awacs.init(fields)
--- Both sides start one AWACS and both tanker variants immediately, all cold.
-local expected={[29]={KC135MPRS=1,["KC-135"]=1},
-                [12]={["IL-78M"]=1,["KC-135"]=1},
-                [30]={["E-3A"]=1},[19]={["A-50"]=1}}
+-- Never teleport a parked AI onto its orbit before the controller starts it.
+local function station(g)
+    assert(g.alive and g.started and g.ctrl.commands[1].id=="Start",g.data.name)
+    local p=g.data.route.points[4]
+    for _,u in pairs(g.units) do u.air=true; u.point={x=p.x,z=p.y,y=p.alt} end
+end
+local function supportTick(t)
+    now=t
+    Awacs.update(t)
+    assert(#warnings==0,table.concat(warnings,"\n"))
+end
+local function tick(t)
+    supportTick(t)
+    for _,site in ipairs(fields) do Patrol.update(site,t) end
+    assert(#warnings==0,table.concat(warnings,"\n"))
+end
 local function checkDeparture(g,radar)
     local awacs,search,frequency,link=false,false,false,false
     for i,t in ipairs(g.data.route.points[1].task.params.tasks) do
@@ -91,21 +148,44 @@ local function checkDeparture(g,radar)
 end
 assert(now==0 and #groups==6)
 for _,g in ipairs(groups) do
-    local types=expected[g.data.route.points[1].airdromeId]
-    local kind=g.data.units[1].type
-    assert(#g.data.units==1 and types[kind]==1)
+    local base=g.data.route.points[1].airdromeId
+    if g.data.task=="Refueling" then assert(base==29 or base==12) end
     checkDeparture(g,g.data.task=="AWACS")
-    types[kind]=nil
-end
-for _,types in pairs(expected) do assert(not next(types)) end
-local function tick(t)
-    now=t
-    Awacs.update(t)
-    for _,site in ipairs(fields) do Patrol.update(site,t) end
-    assert(#warnings==0,table.concat(warnings,"\n"))
 end
 tick(0)
 assert(#groups==27 and Awacs.count(true)=="2/0/0" and Awacs.count(false)=="4/0/0")
+tick(4)
+for _,g in ipairs(groups) do assert(not g.started and #g.ctrl.commands==0) end
+for _,site in ipairs(fields) do assert(site.patrol.staged and site.patrol.phase=="冷机待命") end
+tick(5)
+local firstRelease={}
+for _,g in ipairs(groups) do
+    if g.started then
+        local id=g.data.route.points[1].airdromeId
+        assert(g.started==5 and not firstRelease[id])
+        firstRelease[id]=g
+    end
+end
+for _,site in ipairs(fields) do assert(firstRelease[site.id]) end
+for i=1,4 do assert(groups[i].started==5) end
+for i=5,6 do assert(not groups[i].started and groups[i].data.units[1].type=="KC-135") end
+tick(30)
+assert(#groups==27 and not groups[5].started and not groups[6].started)
+for i=1,4 do station(groups[i]) end
+tick(40)
+-- The C follower can follow a clear C departure. The counterpart behind
+-- an IL-78M (D) waits for wake separation. Both precede the local patrol.
+assert(groups[5].started==40 and not groups[6].started)
+tick(159)
+assert(not groups[6].started and not byId[12].patrol.started and not byId[29].patrol.started)
+tick(160)
+assert(groups[6].started==160 and not byId[12].patrol.started)
+for i=5,6 do station(groups[i]) end
+tick(175)
+tick(294)
+assert(not byId[12].patrol.started and not byId[29].patrol.started)
+tick(300)
+assert(#groups==27)
 local occupied={}
 for _,g in ipairs(groups) do
     local base=g.data.route.points[1].airdromeId
@@ -115,65 +195,85 @@ for _,g in ipairs(groups) do
         occupied[key]=true
     end
 end
-for _,t in ipairs({35,75,150}) do tick(t) end
-assert(#groups==27)
 local seen={}
 for _,site in ipairs(fields) do
     local f=site.patrol
     assert(f.size==site.capSize and f.airCount==0 and f.phase=="冷启动")
     if f.size==2 then assert(f.group.data.units[1].parking~=f.group.data.units[2].parking) end
-    if site.id==22 then assert(f.group.data.units[1].parking==6) end
+    if site.id==22 then assert(f.group.data.units[1].parking==0) end
+    if site.id==30 then assert(f.group.data.units[1].parking==12) end
     if site.owner==2 then
         assert(not seen[f.orbit.params.altitude])
         seen[f.orbit.params.altitude]=true
     end
     f.group.units[1].speed=8
 end
-tick(160)
+tick(310)
 local cap=byId[30].patrol
 assert(cap.phase=="滑行")
 cap.group.units[1].air=true
-tick(165)
+tick(315)
 assert(cap.phase=="分批离地")
-local function station(g)
-    local p=g.data.route.points[3]
-    for _,u in pairs(g.units) do u.air=true; u.point={x=p.x,z=p.y,y=p.alt} end
-end
 for _,g in ipairs(groups) do station(g) end
-tick(300)
+tick(320)
 assert(Awacs.count(true)=="2/2/2" and Awacs.count(false)=="4/4/4")
 assert(cap.phase=="巡逻" and cap.joined)
 local tanker
 for _,g in ipairs(groups) do
     if g.data.task=="Refueling" then
         assert(g.ctrl.task.params.tasks[1].id=="Tanker")
-        assert(g.ctrl.commands[1].id=="ActivateBeacon")
-        if g.data.frequency==253 then tanker=g end
+        assert(g.ctrl.commands[2].id=="ActivateBeacon")
+        if g.data.frequency==RadioPlan.drogue.blue then tanker=g end
     elseif g.data.task=="AWACS" then
         assert(g.ctrl.task.params.tasks[1].id=="AWACS")
     end
 end
-assert(tanker.ctrl.commands[1].params.channel==41)
+assert(tanker.ctrl.commands[2].params.channel==41)
 cap.group.units[2].fuel=0.20
 byId[30].closed=true
-tick(305)
+tick(405)
 assert(cap.reason and cap.dest~=byId[30] and cap.dest.owner==2)
-assert(cap.group.ctrl.options[36]==3)
-assert(cap.group.ctrl.task.params.route.points[2].type=="Land")
-tanker.units[1].fuel=0.44
-tick(315)
+assert(cap.group.ctrl.options[36]==0)
+local arrival=cap.group.ctrl.task.params.route.points
+assert(arrival[#arrival].type=="Land" and arrival[#arrival-1].name=="ARR-INTERCEPT")
+assert(arrival[#arrival-2].name=="ARR-INITIAL" and arrival[#arrival-2].alt>=arrival[#arrival-1].alt)
+for i,u in ipairs(cap.group.units) do u.air=false; u.speed=0; u.point=cap.dest.apron[i] end
+tick(410)
+tick(475)
+assert(not cap.group.alive)
+tanker.units[1].fuel=0.56
+tick(510)
+assert(#groups==27)
+tanker.units[1].fuel=0.55
+tick(515)
 assert(#groups==28 and tanker.ctrl.task.id=="ComboTask")
-assert(groups[28].data.route.points[3].alt==6096+610)
+assert(groups[28].data.route.points[4].alt==6096+610)
+tanker.units[1].fuel=0.47
+tick(525)
+assert(not groups[28].started and not groups[28].ctrl.task and #groups[28].ctrl.commands==0)
+tanker.units[1].fuel=0.46
+tick(530)
+assert(groups[28].started==530 and #groups[28].ctrl.commands==1)
 station(groups[28])
 tick(600)
-assert(tanker.ctrl.task.id=="Mission" and tanker.ctrl.commands[2].id=="DeactivateBeacon")
-assert(groups[28].ctrl.commands[1].params.channel==41)
-tick(9900)
-local relief=groups[29]
+assert(tanker.ctrl.task.id=="Mission" and tanker.ctrl.commands[3].id=="DeactivateBeacon")
+assert(groups[28].ctrl.commands[2].params.channel==41)
+-- AWACS duty began at 40. A replacement parks ten minutes before the
+-- 9600-second handover, then remains cold past the ground timeout.
+byId[30].closed=false
+supportTick(9039)
+assert(Awacs.count(true)=="2/2/2")
+local beforeRelief=#groups
+supportTick(9040)
+local relief=groups[beforeRelief+1]
 assert(relief.data.task=="AWACS" and groups[1].ctrl.task.id=="ComboTask")
 checkDeparture(relief,false)
+supportTick(9639)
+assert(relief.alive and not relief.started and #relief.ctrl.commands==0)
+supportTick(9640)
+assert(relief.started==9640)
 station(relief)
-tick(9910)
+supportTick(9650)
 assert(groups[1].ctrl.task.id=="Mission" and relief.ctrl.task.id=="ComboTask")
 print("PASS: 21 cold-start patrols, 6 support tracks, taxi/join, diversion, tanker and AWACS handover")
 
@@ -202,15 +302,16 @@ for _,limit in pairs(AirTasking.limits) do
 end
 AirLoads=module("AirLoads")
 AirOps=module("AirOps")
-AirOps.init(sector)
+initAirfields(sector)
 Awacs=module("Awacs")
 Awacs.init(sector)
 local blue,red=groups[1],groups[2]
 assert(red.data.route.points[1].airdromeId==28)
 local first=blue.data.route.points[1].airdromeId
 assert(byId[first].owner==2)
+supportTick(5)
 for _,g in ipairs({blue,red}) do
-    local a,b=g.data.route.points[3],g.data.route.points[4]
+    local a,b=g.data.route.points[4],g.data.route.points[5]
     local center={x=(a.x+b.x)/2,z=(a.y+b.y)/2}
     local target=byId[g==blue and 32 or 29].base:getPoint()
     local range=AirOps.distance(center,target)
@@ -218,41 +319,50 @@ for _,g in ipairs({blue,red}) do
     assert(math.abs(math.sqrt((a.x-b.x)^2+(a.y-b.y)^2)-58000)<1)
     station(g)
 end
-Awacs.update(10)
+for i=3,#groups do if groups[i].started then station(groups[i]) end end
+supportTick(10)
+station(groups[5])
 local original=red.ctrl.task
 byId[25].nearby=1
-Awacs.update(60)
+supportTick(60)
 assert(red.ctrl.task==original)
 byId[first].closed=true
 blue.units[1].fuel=0.45
-Awacs.update(100)
-local nextBlue=groups[7]
+supportTick(100)
+local function latestBlue()
+    for i=#groups,1,-1 do
+        if groups[i].data.units[1].type=="E-3A" then return groups[i] end
+    end
+end
+local nextBlue=latestBlue()
 assert(nextBlue.data.route.points[1].airdromeId~=first)
 checkDeparture(nextBlue,false)
 local blocked=byId[nextBlue.data.route.points[1].airdromeId]
 blocked.closed=true
-Awacs.update(110)
-assert(not nextBlue.alive)
-nextBlue=groups[8]
+supportTick(110)
+assert(not nextBlue.alive and not nextBlue.started)
+supportTick(140)
+nextBlue=latestBlue()
 local alternate=nextBlue.data.route.points[1].airdromeId
 assert(alternate~=first and alternate~=blocked.id)
 checkDeparture(nextBlue,false)
+supportTick(145)
 station(nextBlue)
-Awacs.update(190)
+supportTick(190)
 assert(red.ctrl.task~=original and blue.ctrl.task.id=="ComboTask")
 assert(nextBlue.ctrl.task.id=="Orbit" and nextBlue.ctrl.task.params.altitude==9754)
 local leg=nextBlue.ctrl.task.params.point
 nextBlue.units[1].point={x=leg.x,y=9754,z=leg.y}
-Awacs.update(195)
+supportTick(195)
 assert(nextBlue.ctrl.task.id=="ComboTask" and blue.ctrl.task.id=="Mission")
 local old=red.ctrl.task
 byId[25].owner,byId[25].nearby=2,nil
-Awacs.update(390)
+supportTick(390)
 assert(red.ctrl.task~=old and #warnings==0,table.concat(warnings,"\n"))
 print("PASS: eastern coverage, closed field fallback, live rerouting, silent relief and capture")
 
 
--- Stress the planner with spare stands and hangars on both sides.
+-- Stress the planner with spare native stands on both sides.
 now,groups,warnings=0,{},{}
 AirTasking=module("AirTasking")
 -- High-capacity regression profile. Exercise all 21 fields and every type.
@@ -262,12 +372,12 @@ end
 AirOps=module("AirOps")
 Patrol=module("Patrol")
 for _,s in ipairs(fields) do
-    s.closed,s.patrol,s.nextLaunch,s.capacity,s.nearby=false,nil,0,24,nil
+    s.closed,s.patrol,s.nextLaunch,s.nearby=false,nil,0,nil
     s.owner=spec[s.id].owner=="BLUE" and 2 or 1
     local p=s.base:getPoint()
     p.x,p.z=12000*s.id,0
 end
-AirOps.init(fields)
+initAirfields(fields)
 Patrol.init(fields)
 for side=1,2 do
     for i=1,6 do AirTasking.register({owner=side,role="Support",size=1}) end
@@ -275,6 +385,8 @@ for side=1,2 do
 end
 for _,s in ipairs(fields) do Patrol.update(s,now) end
 assert(AirTasking.count(1).CAP==22 and AirTasking.count(2).CAP==6)
+now=5
+for _,s in ipairs(fields) do Patrol.update(s,now) end
 local target={isExist=function() return true end,getCoalition=function() return 1 end,
     getDesc=function() return {category=0} end,inAir=function() return true end,
     getPoint=function() return byId[29].base:getPoint() end}
@@ -300,18 +412,29 @@ for _,u in ipairs(sensor.group.units) do
         getDetectedTargets=function(_,method) assert(method==4); return {contact} end,
         isTargetDetected=function(_,o,method) return method==4 and o==target and contact.type end} end
 end
-Patrol.update(byId[29],100)
+now=100
+for _,s in ipairs(fields) do
+    station(s.patrol.group)
+    Patrol.update(s,now)
+end
 assert(#AirTasking.picture(2)==1 and #AirTasking.picture(1)==0)
-Patrol.sorties(179)
-assert(#groups==21)
-Patrol.sorties(180)
+now=150
+Patrol.sorties(now)
+assert(#groups==23)
 assert(groups[23].data.name:find("Intercept") and groups[23].data.route.points[1].airdromeId~=29)
+now=179
+Patrol.sorties(now)
+assert(not groups[22].started and not groups[23].started)
+now=180
+Patrol.sorties(now)
+assert(groups[22].started==180 and groups[23].started==180)
 contact.type=false
 now=now+0.01
 assert(#AirTasking.picture(2)==0)
 coalition.getGroups=nil
-for t=210,1800,30 do
+for t=210,900,30 do
     now=t
+    for i=22,#groups do if groups[i].started then station(groups[i]) end end
     Patrol.sorties(t)
     for side=1,2 do
         local n=AirTasking.count(side)
@@ -331,8 +454,17 @@ for _,g in ipairs(groups) do
     local data=g.data
     local role=data.name:match("^Coast%-(%a+)%-")
     roles[role]=true
-    local zone=data.route.points[2].task.params.tasks[2]
+    local zone=data.route.points[3].task.params.tasks[2]
     local ground=role=="Strike" or role=="Watch"
+    local a,b=data.route.points[4],data.route.points[5]
+    local length=math.sqrt((a.x-b.x)^2+(a.y-b.y)^2)
+    local expectedLength={CAP=42000,Watch=24000,Strike=18000,Sweep=40000,Intercept=40000}
+    assert(math.abs(length-expectedLength[role])<1 and a.alt==b.alt)
+    if role~="CAP" then assert(a.alt==(ground and 3200 or 8534)) end
+    if role=="Watch" then
+        local home=byId[data.route.points[1].airdromeId].base:getPoint()
+        assert(math.abs(AirOps.distance(home,{x=(a.x+b.x)/2,z=(a.y+b.y)/2})-42000)<1)
+    end
     if role=="Sweep" or role=="Intercept" then
         local opts,search={},{}
         for i,t in ipairs(data.route.points[1].task.params.tasks) do
@@ -379,40 +511,59 @@ for _,g in ipairs({strike,watch}) do
         function u:getAmmo() return {{count=2,desc={category=1,missileCategory=1}}} end
     end
 end
-Patrol.sorties(1805)
+now=915
+Patrol.sorties(now)
 assert(strike.ctrl.task.id=="Mission" and watch.ctrl.task.id=="Mission")
 strike:destroy()
 watch:destroy()
-Patrol.sorties(1810)
+now=920
+Patrol.sorties(now)
 assert(AirTasking.count(1).total+AirTasking.count(2).total==96)
 print("PASS: independent 50-aircraft caps, datalinks, threat interception, concurrent tasks, ammunition and release")
 
--- Shipping profile. Reserve capacity must never create parked DCS units.
+-- Exercise the independent planner without a fixed fleet.
 now,groups,warnings=0,{},{}
 AirTasking=module("AirTasking")
 AirOps=module("AirOps")
 Awacs=module("Awacs")
 Patrol=module("Patrol")
 for _,s in ipairs(fields) do
-    s.patrol,s.nextLaunch,s.capacity,s.closed=nil,0,spec[s.id].hangars,false
+    s.patrol,s.nextLaunch,s.closed=nil,0,false
 end
-AirOps.init(fields)
+initAirfields(fields)
 Patrol.init(fields)
 Awacs.init(fields)
 tick(0)
 assert(#groups==10)
 for side=1,2 do
     local n=AirTasking.count(side)
-    assert(n.total==5 and n.reserve==45 and n.airborne==0 and n.CAP==2)
+    assert(n.total==5 and n.reserve==45 and n.airborne==0)
+end
+Patrol.sorties(0)
+assert(#groups==12)
+for _,g in ipairs(groups) do assert(not g.started) end
+tick(5)
+local cleared={}
+for _,g in ipairs(groups) do
+    if g.started then
+        local id=g.data.route.points[1].airdromeId
+        assert(not cleared[id])
+        cleared[id]=true
+    end
 end
 for t=30,600,30 do
+    for _,g in ipairs(groups) do if g.started then station(g) end end
     tick(t)
     Patrol.sorties(t)
+    if t<180 then
+        for i=11,#groups do assert(not groups[i].started) end
+    end
 end
 for side=1,2 do
     local n=AirTasking.count(side)
-    assert(n.total==9 and n.reserve==41 and n.air==4 and n.ground==2 and n.support==3,Patrol.report(side,true))
-    assert(AirTasking.room(side,"Sweep")==0 and AirTasking.room(side,"Intercept")==2)
+    assert(n.total==11 and n.airborne==9 and n.staged==2 and n.reserve==39 and n.air==6 and n.ground==2 and n.support==3,
+        Patrol.report(side,true))
+    assert(AirTasking.room(side,"Sweep")==0 and AirTasking.room(side,"Intercept")==0)
 end
 local capSite
 for _,s in ipairs(fields) do if s.owner==2 and s.patrol then capSite=s end end
@@ -421,17 +572,24 @@ previous:destroy()
 tick(605)
 assert(not capSite.patrol and AirTasking.count(2).servicing==1)
 tick(610)
-assert(capSite.patrol and capSite.patrol.group~=previous)
+assert(capSite.patrol and capSite.patrol.group~=previous and capSite.patrol.staged)
 local n=AirTasking.count(2)
-assert(n.total==9 and n.reserve==40 and n.servicing==1)
+assert(n.total==11 and n.reserve==38 and n.servicing==1)
+tick(615)
+assert(capSite.patrol.group.started==615)
+station(capSite.patrol.group)
+tick(620)
 now=906
-assert(AirTasking.count(2).reserve==41)
+assert(AirTasking.count(2).reserve==39)
 local awacs=groups[1]
 assert(awacs.data.units[1].type=="E-3A")
 awacs:destroy()
 tick(910)
 assert(AirTasking.count(2).support==3 and AirTasking.count(2).servicing==1)
-assert(groups[#groups].data.units[1].type=="E-3A")
+local replacement=groups[#groups]
+assert(replacement.data.units[1].type=="E-3A" and not replacement.started)
+tick(915)
+assert(replacement.started==915)
 local ship=dofile("data/USA-ship.lua").group[1]
 local cmds=ship.route.points[1].task.params.tasks
 for i,id in ipairs({"ActivateBeacon","ActivateICLS","ActivateLink4","ActivateACLS"}) do
@@ -439,4 +597,67 @@ for i,id in ipairs({"ActivateBeacon","ActivateICLS","ActivateLink4","ActivateACL
     assert(action.id==id and action.params.unitId==ship.units[1].unitId)
 end
 assert(cmds[3].params.action.params.frequency==331000000)
-print("PASS: default 9 active / 41 reserve per side, cold replacements, recovery, CVN-74 Link 4 and ACLS")
+-- Force a different response sector. A stale contact may not activate a
+-- parked pair when player traffic clears, or create a second group.
+local alert
+for f in AirTasking.active() do
+    if f.role=="Intercept" and f.owner==2 then alert=f end
+end
+assert(alert and alert.staged and not alert.group.started)
+local backup
+for _,s in ipairs(fields) do
+    if s.owner==2 and s~=alert.base and s~=alert.target then backup=s end
+end
+local original=alert.group
+station(replacement)
+tick(920)
+backup.base:getPoint().z=60000
+local track={ground=false,pos=backup.base:getPoint()}
+local visible=true
+function AirTasking.picture(side) return side==2 and visible and {track} or {} end
+alert.base.request={kind="离场",untilTime=1050}
+now=1045
+Patrol.sorties(now)
+assert(alert.ticket and alert.staged and not original.started)
+visible=false
+now=1050
+Patrol.sorties(now)
+assert(not alert.ticket and alert.staged and not original.started)
+visible=true
+now=1055
+Patrol.sorties(now)
+assert(alert.group==original and original.started==1055 and alert.target==backup and alert.redirect)
+station(original)
+now=1060
+Patrol.sorties(now)
+assert(alert.airborne and alert.joined and not alert.redirect and original.ctrl.task.id=="Mission")
+-- A remote incursion outside the standby pair's coverage should mobilise
+-- the nearest eligible field, without exceeding the two-interceptor limit.
+local distant
+for f in AirTasking.active() do
+    if f.role=="Intercept" and f.owner==1 then distant=f end
+end
+assert(distant and distant.staged and distant.base.id~=12 and distant.base.id~=13)
+byId[12].base:getPoint().x=-800000
+byId[13].base:getPoint().x=-720000
+function AirTasking.picture(side)
+    return side==1 and {{ground=false,pos=byId[12].base:getPoint()}} or {}
+end
+local parking=byId[13].base.getParking
+byId[13].base.getParking=function() return {} end
+now=1100
+Patrol.sorties(now)
+assert(distant.group.alive and distant.staged and AirTasking.count(1).Intercept==2)
+byId[13].base.getParking=parking
+now=1130
+Patrol.sorties(now)
+local localPair
+for f in AirTasking.active() do
+    if f.role=="Intercept" and f.owner==1 then localPair=f end
+end
+assert(not distant.group.alive and localPair and localPair.base.id==13 and localPair.staged)
+assert(AirTasking.count(1).Intercept==2)
+now=1135
+Patrol.sorties(now)
+assert(localPair.started==now and localPair.group==groups[#groups])
+print("PASS: 9 airborne, 2 on cold alert, 39 reserve per side, contact recheck, replacements and CVN-74")
