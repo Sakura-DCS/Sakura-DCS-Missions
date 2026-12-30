@@ -13,13 +13,18 @@ do
         return (role=="Strike" or role=="Watch") and "ground" or "air"
     end
     function AirTasking.count(side)
-        local n={air=0,ground=0,support=0,total=0,CAP=0,Sweep=0,Intercept=0,linked=0,airborne=0,staged=0,servicing=0,held={air=0,ground=0,support=0}}
+        local n={air=0,ground=0,support=0,total=0,CAP=0,Sweep=0,Intercept=0,training=0,linked=0,airborne=0,staged=0,servicing=0,held={air=0,ground=0,support=0}}
         for f in pairs(roster) do
             if f.owner==side then
                 local size=f.count or f.size
                 local key=category(f.role)
                 n[key],n.total=n[key]+size,n.total+size
-                if key=="air" then n[f.role]=n[f.role]+size end
+                if key=="air" then
+                    -- The training pair counts against the fleet and airframe
+                    -- totals but has an independent slot from ordinary sweeps.
+                    local role=f.training and "training" or f.role
+                    n[role]=n[role]+size
+                end
                 n.airborne=n.airborne+(f.airCount or 0)
                 if f.staged then n.staged=n.staged+size end
                 if f.link then n.linked=n.linked+size end

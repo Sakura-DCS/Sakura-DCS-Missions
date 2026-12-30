@@ -15,6 +15,9 @@ Sectors=dofile("data/airspace.lua")
 Airspace=module("Airspace")
 AirfieldData={}
 local spec=dofile("data/fields.lua")
+-- Synthetic stress case: three blue bases must handle six fighters,
+-- staggered support departures and diversions when two bases close.
+for id,s in pairs(spec) do s.owner=id>=29 and id<=31 and "BLUE" or "RED" end
 local fields,byId={},{}
 for i,s in pairs(spec) do
     local site={name="base"..i,label="test"..i,id=i,owner=s.owner=="BLUE" and 2 or 1}
@@ -75,7 +78,7 @@ function coalition.addGroup(nation,cat,data)
     function g:destroy() self.alive=false end
     for _,row in ipairs(data.units) do
         assert(row.skill=="High" and row.speed==0 and row.parking~=nil)
-        assert(row.parking_landing==row.parking)
+        assert(row.parking_landing==nil)
         local u={air=false,fuel=1,speed=0,point={x=row.x,y=row.alt,z=row.y}}
         function u:getName() return row.name end
         function u:getFuel() return self.fuel end
@@ -100,7 +103,14 @@ function coalition.addGroup(nation,cat,data)
         local a,b=points[4],points[5]
         local c=byId[dep.airdromeId].base:getPoint()
         assert(math.abs(math.sqrt((a.x-b.x)^2+(a.y-b.y)^2)-42000)<1)
-        assert(math.abs(AirOps.distance(c,{x=(a.x+b.x)/2,z=(a.y+b.y)/2})-42000)<1)
+        if dep.airdromeId>=29 and dep.airdromeId<=31 and byId[dep.airdromeId].owner==2 then
+            for _,wp in ipairs({a,b}) do
+                assert(wp.y<c.z and wp.x>c.x)
+                assert(AirOps.distance(c,{x=wp.x,z=wp.y})<75000)
+            end
+        else
+            assert(math.abs(AirOps.distance(c,{x=(a.x+b.x)/2,z=(a.y+b.y)/2})-42000)<1)
+        end
     end
     groups[#groups+1]=g
     return g
@@ -113,6 +123,7 @@ for _,limit in pairs(AirTasking.limits) do
 end
 AirLoads=module("AirLoads")
 AirOps=module("AirOps")
+AirfieldData[29].x,AirfieldData[29].z=-315671,896630
 local Patrol,Awacs=module("Patrol"),module("Awacs")
 initAirfields(fields)
 Patrol.init(fields)
@@ -315,13 +326,25 @@ for _,g in ipairs({blue,red}) do
     local center={x=(a.x+b.x)/2,z=(a.y+b.y)/2}
     local target=byId[g==blue and 32 or 29].base:getPoint()
     local range=AirOps.distance(center,target)
-    assert(range>180000 and range<250000)
+    if g==blue then
+        assert(center.x==-280671 and center.z==835630)
+        assert(range>120000 and range<140000)
+    else
+        assert(range>180000 and range<250000)
+    end
     assert(math.abs(math.sqrt((a.x-b.x)^2+(a.y-b.y)^2)-58000)<1)
     station(g)
 end
 for i=3,#groups do if groups[i].started then station(groups[i]) end end
 supportTick(10)
-station(groups[5])
+-- The E-3 now departs from the same base as both blue tankers.
+assert(not groups[5].started)
+local function launchTankers(t)
+    supportTick(t)
+    for _,g in ipairs(groups) do
+        if g.alive and g.started and not g.units[1].air and g.data.task=="Refueling" then station(g) end
+    end
+end
 local original=red.ctrl.task
 byId[25].nearby=1
 supportTick(60)
@@ -339,19 +362,21 @@ assert(nextBlue.data.route.points[1].airdromeId~=first)
 checkDeparture(nextBlue,false)
 local blocked=byId[nextBlue.data.route.points[1].airdromeId]
 blocked.closed=true
-supportTick(110)
+launchTankers(110)
 assert(not nextBlue.alive and not nextBlue.started)
 supportTick(140)
 nextBlue=latestBlue()
 local alternate=nextBlue.data.route.points[1].airdromeId
 assert(alternate~=first and alternate~=blocked.id)
 checkDeparture(nextBlue,false)
-supportTick(145)
+for t=145,155,5 do launchTankers(t) end
 station(nextBlue)
 supportTick(190)
 assert(red.ctrl.task~=original and blue.ctrl.task.id=="ComboTask")
 assert(nextBlue.ctrl.task.id=="Orbit" and nextBlue.ctrl.task.params.altitude==9754)
 local leg=nextBlue.ctrl.task.params.point
+local other=nextBlue.ctrl.task.params.point2
+assert((leg.x+other.x)/2==-286671 and (leg.y+other.y)/2==813630)
 nextBlue.units[1].point={x=leg.x,y=9754,z=leg.y}
 supportTick(195)
 assert(nextBlue.ctrl.task.id=="ComboTask" and blue.ctrl.task.id=="Mission")
@@ -590,13 +615,6 @@ local replacement=groups[#groups]
 assert(replacement.data.units[1].type=="E-3A" and not replacement.started)
 tick(915)
 assert(replacement.started==915)
-local ship=dofile("data/USA-ship.lua").group[1]
-local cmds=ship.route.points[1].task.params.tasks
-for i,id in ipairs({"ActivateBeacon","ActivateICLS","ActivateLink4","ActivateACLS"}) do
-    local action=cmds[i].params.action
-    assert(action.id==id and action.params.unitId==ship.units[1].unitId)
-end
-assert(cmds[3].params.action.params.frequency==331000000)
 -- Force a different response sector. A stale contact may not activate a
 -- parked pair when player traffic clears, or create a second group.
 local alert
@@ -660,4 +678,4 @@ assert(AirTasking.count(1).Intercept==2)
 now=1135
 Patrol.sorties(now)
 assert(localPair.started==now and localPair.group==groups[#groups])
-print("PASS: 9 airborne, 2 on cold alert, 39 reserve per side, contact recheck, replacements and CVN-74")
+print("PASS: 9 airborne, 2 on cold alert, 39 reserve per side, contact recheck, replacements")

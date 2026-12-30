@@ -13,7 +13,8 @@ local function availableSlots(s)
     local free=0
     for _,slot in pairs(s.base:getParking(true) or {}) do
         local id=slot.Term_Index
-        if s.apron[id] and not (s.shelters[id] and s.shelters[id].lost) then free=free+1 end
+        if s.apron[id] and not (s.playerParking and s.playerParking[id])
+            and not (s.shelters[id] and s.shelters[id].lost) then free=free+1 end
     end
     return math.min(s.capacity,free)
 end

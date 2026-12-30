@@ -75,7 +75,7 @@ for id,spec in pairs(FieldConfig) do
         return p
     end
     bases[id]=b
-    AirfieldData[id]={id=id,name=b:getName(),zh=b:getName(),icao="T"..id,length_m=2500}
+    AirfieldData[id]={id=id,x=b.pos.x,z=b.pos.z,name=b:getName(),zh=b:getName(),icao="T"..id,length_m=2500}
 end
 local script=... or dofile("tests/source.lua").combined()
 local fields,tick,fleet=assert(loadstring(script.."\nreturn fields,tick,Fleet"))()
@@ -83,10 +83,10 @@ local sites={}
 for _,s in ipairs(fields) do
     sites[s.id]=s
     assert(s.aaCount==3 and s.capacity==40 and s.shelters[1] and not s.shelters[29])
-    assert(s.owner==((s.id==29 or s.id==30 or s.id==31) and 2 or 1))
+    assert(s.owner==((s.id==18 or (s.id>=20 and s.id<=25) or s.id>=29) and 2 or 1))
 end
 assert(#fields==21)
-assert(sites[29].patrol and not sites[12].patrol)
+assert(sites[18].patrol and not sites[12].patrol)
 local function advance(dt)
     for i=5,dt,5 do now=now+5 tick(now) end
 end
@@ -129,14 +129,14 @@ local function clear(s)
     end
 end
 
-local a,b,c=sites[12],sites[20],sites[18]
+local a,b,c=sites[12],sites[16],sites[14]
 local p,q=addPilot(1,29),addPilot(2,30)
 assert(IronCoastCheckSpawns==nil and fleet.stats(1).parked==50 and fleet.stats(2).parked==50)
 advance(30)
-assert(not sites[25].guards)
+assert(not sites[27].guards)
 p.pos,q.pos=a.base.pos,b.base.pos
 advance(10)
-assert(a.guards and b.guards and not sites[25].guards)
+assert(a.guards and b.guards and not sites[27].guards)
 local h=a.shelters[1]
 assert(not bomb(a,nil) and not bomb(a,0))
 bomb(a,1500,nil,50)

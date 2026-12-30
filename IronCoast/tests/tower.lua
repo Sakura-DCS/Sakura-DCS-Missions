@@ -67,6 +67,10 @@ Tower.update(live,fields,100)
 Tower.update(live,fields,105)
 assert(added==2 and removed==0 and not menus[30] and not menus[40] and #replies==0)
 local m=menus[10]
+Carrier={report=function(side) blue(side); return "甲板" end}
+Carrier.request=function(side) blue(side); return "Positioning" end
+assert(m["Carrier Status"]()=="甲板")
+assert(m["Request Carrier Recovery"]()=="Positioning")
 Sectors=dofile("data/airspace.lua")
 local sectors=m["防空巡逻航线与高度"]
 assert(sectors():find("暂无"))

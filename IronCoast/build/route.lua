@@ -1,40 +1,53 @@
--- Build-time only. Rotate each offshore circuit.
-local outline={{-14000,-6000},{14000,-6000},{16000,-4000},{16000,4000},
-               {14000,6000},{-14000,6000},{-16000,4000},{-16000,-4000}}
-local function distance(a,b)
-    return math.sqrt((a.x-b.x)^2+(a.y-b.y)^2)
+-- Build a native DCS racetrack. Coordinates are metres north/east.
+local speed = 25 * 1852 / 3600
+local halfLeg, radius, arcSteps = 12000, 4000, 7
+
+local function task(number, id, params)
+    return {number=number, enabled=true, auto=false, id=id, params=params}
 end
-local function place(obj,x,y) obj.x,obj.y=x,y end
-local function times(points,speed)
-    for i=2,#points do
-        points[i].ETA=points[i-1].ETA+distance(points[i],points[i-1])/speed
+
+local function circuit(spec)
+    local points = {}
+    local function append(north, east)
+        local x = math.floor(spec.center.x + north + 0.5)
+        local y = math.floor(spec.center.y + east + 0.5)
+        local prev = points[#points]
+        local eta = prev and prev.ETA + math.sqrt((x-prev.x)^2 + (y-prev.y)^2) / speed or 0
+        points[#points+1] = {
+            x=x, y=y, alt=0, alt_type="BARO", speed=speed, speed_locked=true,
+            ETA=eta, ETA_locked=not prev, name="", formation_template="",
+            action="Turning Point", type="Turning Point",
+            task={id="ComboTask", params={tasks={}}},
+        }
     end
+    append(-halfLeg, -radius)
+    for sign=1,-1,-2 do
+        for k=0,arcSteps do
+            local a = k * math.pi / arcSteps
+            append(sign * (halfLeg + radius * math.sin(a)), -sign * radius * math.cos(a))
+        end
+    end
+    -- The final point repeats the first. Skip beacon activation on later laps.
+    for i,action in ipairs(spec.actions) do
+        points[1].task.params.tasks[i] = task(i, "WrappedAction", {action=action})
+    end
+    points[#points].task.params.tasks[1] = task(1, "GoToWaypoint", {
+        fromWaypointIndex=#points, nWaypointIndx=2,
+    })
+    return points
 end
-return function(nation, direction)
-    local group=nation.ship.group[1]
-    local ship=group.units[1]
-    local a=math.rad(direction+180)
-    local u,v=math.cos(a),math.sin(a)
-    local cx=ship.x+(ship.unitId==501 and 12000 or -12000)
-    local cy=ship.y-19000
-    local loop={}
-    for i,offset in ipairs(outline) do
-        local x,y=unpack(offset)
-        loop[i]={x=math.floor(cx+x*u-y*v+0.5), y=math.floor(cy+x*v+y*u+0.5)}
-    end
-    local best,start=math.huge
-    for i,p in ipairs(loop) do
-        local q=loop[i%#loop+1]
-        local d=distance(p,ship)
-        local alignment=((p.x-ship.x)*(q.x-p.x)+(p.y-ship.y)*(q.y-p.y))/(d*distance(p,q))
-        local cost=d+40000*(1-alignment)
-        if cost<best then best,start=cost,i end
-    end
-    local route=group.route.points
-    for i=2,#route do
-        local p=loop[(start+i-3)%#loop+1]
-        place(route[i],p.x,p.y)
-    end
-    times(route,12.5)
-    ship.heading=math.atan2(route[2].y-ship.y,route[2].x-ship.x)%(2*math.pi)
+
+return function(spec, mhz)
+    local points = circuit(spec)
+    local start = points[1]
+    local unit = {
+        unitId=spec.id, name=spec.name, type=spec.type, skill="Excellent",
+        x=start.x, y=start.y, speed=speed, heading=0, frequency=mhz*1000000, modulation=0,
+    }
+    local group = {
+        groupId=spec.id, name=spec.name.." group", units={unit}, route={points=points},
+        x=start.x, y=start.y, speed=speed, start_time=0, tasks={},
+        visible=false, hidden=false, uncontrollable=false,
+    }
+    return {group={group}}
 end

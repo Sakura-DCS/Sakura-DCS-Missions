@@ -3,14 +3,15 @@
 local Fleet={}
 do
     local fields,batches,inventory={},{},{{},{}}
-    -- Keep the selection on the physical airframe across servicing. A vacancy
-    -- after permanent loss must not silently select another jet in the pair.
+    -- The training pair shares a DCS controller. Only the original lead is
+    -- recorded, even when a new DCS group is built after servicing.
     local selected,flight,plan,metadata
     local generation,notice=0,0
     local set=trigger and trigger.action and trigger.action.setUserFlag
     -- Mission globals are private to this script. Publish only changes via
     -- the existing numeric flag channel. A flag holds exactly three bytes.
     local function publish(key,text)
+        if not set then return end
         for i=1,#text,3 do
             local a,b,c=text:byte(i,i+2)
             set(key.."_"..i,a*65536+(b or 0)*256+(c or 0))
@@ -30,6 +31,7 @@ do
     -- Preserve discrete orders and local events that occur between samples.
     -- Never expose a target, the other flight members, or a controller object.
     local function record(kind,label)
+        if not set then return end
         notice=notice+1
         publish("IRON_AI_LOG_"..(notice%16),table.concat({notice,timer.getTime(),kind,label,
             flight.role,plan and plan.alt or "",plan and plan.speed or "",
@@ -87,7 +89,9 @@ do
                         side=side,site=b.home,state="pending",batch=b}
                     list[#list+1]=a
                     b.frames[i]=a
-                    if set and not selected and side==coalition.side.BLUE and b.kind=="FA-18C_hornet" then
+                    if spec.training and i==1 then
+                        assert(not selected and side==coalition.side.BLUE and b.kind=="FA-18C_hornet"
+                            and b.role=="Sweep" and spec.size==2,"invalid training flight")
                         selected=a
                     end
                 end
@@ -95,7 +99,7 @@ do
             end
             assert(#inventory[side]==AirTasking.limits[side].total,"invalid Iron Coast fleet")
         end
-        if selected then
+        if selected and set then
             set("IRON_AI_GEN",0)
             listen()
         end
@@ -114,17 +118,21 @@ do
             f.frames[u.name]=a
             f.base.reserved[u.parking]=a
             if a==selected then
+                f.training=true
                 generation,notice,flight=generation+1,0,f
                 plan=data.route and data.route.points[2] -- departure climb gate
                 Fleet.sync()
-                set("IRON_AI_HEAD",0)
-                set("IRON_AI_GEN",generation)
+                if set then
+                    set("IRON_AI_HEAD",0)
+                    set("IRON_AI_GEN",generation)
+                end
             end
         end
     end
 
     local function lost(a,reason)
         if a.state=="lost" then return end
+        if a==selected and flight and flight.idle then flight.training=nil end
         unbind(a,"lost")
         unlock(a)
         a.state,a.name="lost",nil
@@ -144,7 +152,7 @@ do
                 if live[name] then a.seen=true end
                 if not live[name] and (a.seen or now-f.born>=20) then
                     lost(a,"DCS")
-                    f.stands[f.originStands[name]]=nil
+                    if not f.approach and f.parkingBase==f.base then f.stands[f.originStands[name]]=nil end
                 else n=n+1 end
             end
         end
@@ -157,11 +165,14 @@ do
         return f and f.idle and f.count>0 and not f.base.halt
             and AirOps.available(f.base,f.owner)
     end
+    function Fleet.training()
+        if available(flight) then return flight end
+    end
     function Fleet.pick(s,role,n,kind)
         local fallback
         for _,b in ipairs(batches) do
             local f=b.flight
-            if b.role==(role=="Intercept" and "Sweep" or role) and f and f.base==s
+            if b.role==(role=="Intercept" and "Sweep" or role) and f and not f.training and f.base==s
                 and f.count<=n and available(f) then
                 if b.kind==kind then return f end
                 fallback=fallback or f
@@ -297,7 +308,7 @@ do
                         end
                         if here and a and a.name==name then
                             lost(a,shelter and "shelter "..s.id.."/"..shelter.id or "captured")
-                            f.stands[f.originStands[name]]=nil
+                            if not f.approach and f.parkingBase==f.base then f.stands[f.originStands[name]]=nil end
                             u:destroy()
                             count=count+1
                         end

@@ -13,7 +13,10 @@ return function(fields,plan,brief)
             used[mhz]=side.." "..role
         end
     end
-    brief.DictKey_descriptionText_2=brief.DictKey_descriptionText_2:gsub("{(%a+)}",function(role)
+    local function frequency(role)
         return string.format("%.3f",assert(plan[role],"Unknown radio role "..role).blue)
-    end)
+    end
+    for _,key in ipairs({"DictKey_descriptionText_2","DictKey_descriptionBlueTask_3"}) do
+        brief[key]=brief[key]:gsub("{(%a+)}",frequency)
+    end
 end

@@ -13,7 +13,15 @@ do
         end
     end
     local radio=RadioPlan
-    track(BLUE,"预警","E-3A","Overlord",radio.awacs.blue,-304000,862000,9144,185,65000)
+    local tbilisi=AirfieldData[29]
+    -- Both 58 km legs lie inside the Tbilisi-Batumi-Beslan triangle.
+    local function blueStation(enemy)
+        local west=enemy and tbilisi.z-enemy.z>enemy.x-tbilisi.x
+        local diagonal=math.sqrt(0.5)
+        return tbilisi.x+(west and 29000 or 35000),tbilisi.z-(west and 83000 or 61000),diagonal,diagonal
+    end
+    local initialX,initialZ=blueStation()
+    track(BLUE,"预警","E-3A","Overlord",radio.awacs.blue,initialX,initialZ,9144,185,65000)
     track(RED,"预警","A-50",700,radio.awacs.red,-55000,223000,9144,185,70000)
     local function tanker(side,role,kind,call,mhz,alt,speed,fuel,channel,ident)
         local area=Sectors.tankers[ident]
@@ -58,18 +66,9 @@ do
         end
         return d
     end
-    local function plan(t,now)
-        if now<(t.review or 0) then return end
-        t.review=now+30
-        local b,r=front()
-        if not b then return end
-        local own,enemy=b,r
-        if t.side==RED then own,enemy=r,b end
-        local safe=clearance(t,t.x,t.y)>=155000
-        if t.own==own and t.enemy==enemy and safe then return end
-        local p,q=own.base:getPoint(),enemy.base:getPoint()
-        local bearing=math.atan2(p.z-q.z,p.x-q.x)
+    local function redStation(t,p,q)
         local best,x,z,dx,dz=math.huge
+        local bearing=math.atan2(p.z-q.z,p.x-q.x)
         -- Search behind the friendly field. Allow 29 km for either leg
         -- plus room for turns, even when a second enemy field flanks it.
         for i=-6,6 do
@@ -82,6 +81,25 @@ do
                     +8*math.max(0,165000-clearance(t,cx,cz))
                 if score<best then best,x,z,dx,dz=score,cx,cz,-v,u end
             end
+        end
+        return x,z,dx,dz
+    end
+
+    local function plan(t,now)
+        if now<(t.review or 0) then return end
+        t.review=now+30
+        local b,r=front()
+        if not b then return end
+        local own,enemy=b,r
+        if t.side==RED then own,enemy=r,b end
+        local safe=t.side==BLUE or clearance(t,t.x,t.y)>=155000
+        if t.own==own and t.enemy==enemy and safe then return end
+        local p,q=own.base:getPoint(),enemy.base:getPoint()
+        local x,z,dx,dz
+        if t.side==BLUE then
+            x,z,dx,dz=blueStation(q)
+        else
+            x,z,dx,dz=redStation(t,p,q)
         end
         local shift=math.sqrt((x-t.x)^2+(z-t.y)^2)
         if t.version then
@@ -375,9 +393,11 @@ do
                 if radar and side==BLUE then rows[#rows+1]="F-14 Link 4A  ON / TAC，按膝板选择 E-3A 链路频率" end
                 if t.channel then
                     local anchor=AirOps.home(t.side)
-                    local delta=t.x-anchor.base:getPoint().x
-                    rows[#rows+1]=string.format("TACAN %dY %s · %s以南约 %.0f km，东西向 58 km（网格）",
-                        t.channel,t.ident,anchor.label,-delta/1000)
+                    local p=anchor.base:getPoint()
+                    local north,east=t.x-p.x,t.y-p.z
+                    rows[#rows+1]=string.format("TACAN %dY %s · %s以%s %.0f km、以%s %.0f km，东西向 58 km（网格）",
+                        t.channel,t.ident,anchor.label,east<0 and "西" or "东",math.abs(east)/1000,
+                        north<0 and "南" or "北",math.abs(north)/1000)
                 end
                 if coord and coord.LOtoLL then
                     local lat,lon=coord.LOtoLL({x=t.x,y=t.alt,z=t.y})

@@ -6,6 +6,7 @@ do
         local base = site.base
         local center = base:getPoint()
         local strips = base:getRunways() or {}
+        site.nativeStrips = strips
         local _, strip = next(strips)
         local axis = strip and -strip.course or 0
         site.stands = {}

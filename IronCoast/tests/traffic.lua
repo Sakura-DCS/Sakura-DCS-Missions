@@ -69,7 +69,7 @@ function coalition.addGroup(_,_,data)
     function g:getUnits() return self.units end
     function g:destroy() self.alive=false end
     for i,row in ipairs(data.units) do
-        assert(row.parking==row.parking_landing and row.parking>=2 and row.skill=="High")
+        assert(row.parking_landing==nil and row.parking>=2 and row.skill=="High")
         g.units[i]=unit(row.name,point(row.x,row.y,row.alt))
     end
     return g
@@ -256,7 +256,7 @@ assert(poll(mixed,189) and wing.alive)
 assert(poll(mixed,190) and not wing.alive and logged("blocked departure"))
 assert(mixed.group.alive and mixed.group.units[1].alive and mixed.airCount==1 and mixed.departed)
 assert(not mixed.cancelled and AirOps.turnaround(mixed)==600)
-assert(mixed.stands[mixed.group.data.units[1].parking] and not mixed.stands[mixed.group.data.units[2].parking])
+assert(not next(mixed.stands))
 assert(AirTasking.count(BLUE).total==1)
 
 -- A stationary arrival on the runway is a blockage, never a parked flight.
@@ -297,13 +297,18 @@ assert(poll(second,285) and second.approach==home and not second.holding)
 assert(poll(third,325) and third.holding==home)
 
 -- A pilot taking the assigned spot after an approach is issued should
--- trigger diversion before final, even if other spots at home remain free.
+-- switch to a free slot at home without a diversion.
 reset()
 local assigned=assert(launch(0))
 takeoff(assigned,10)
+assert(not next(assigned.stands))
+home.playerParking={[2]=true}
 returnAt(assigned,80)
+assert(not assigned.stands[2] and assigned.stands[3])
+home.playerParking=nil
+home.occupied[3]=true
 home.occupied[2]=true
-assert(poll(assigned,90) and assigned.approach==alternate)
+assert(poll(assigned,90) and assigned.approach==home and assigned.stands[4])
 
 -- Waiting for a heavy stand must not lock the runway for light traffic.
 reset()
@@ -323,6 +328,7 @@ reset()
 local remote=assert(launch(0,1,true))
 takeoff(remote,10,1,90000)
 local transit=returnAt(remote,150)
+assert(not next(remote.stands))
 assert(remote.dest==home and not remote.approach and transit[2].name=="RTB")
 for i=1,#HeavyStands[29] do home.occupied[100+i]=true end
 local inbound=remote.group.units[1]

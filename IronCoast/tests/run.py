@@ -46,6 +46,7 @@ def main():
             continue
         run(test)
         if test.stem == "fleet":
+            run(test, b"relaunch")
             run(test, b"overflow")
             run(test, b"pending")
     if args.source_only:

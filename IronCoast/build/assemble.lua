@@ -1,5 +1,5 @@
 -- Receives plain data from the packer. No filesystem or network access.
-local data, fields, route, scenario, rules, encode, radios = ...
+local data, fields, buildShip, scenario, rules, encode, radios = ...
 local m, config = data.mission, data.fields
 local airports, sequence = {}, {}
 for _,field in ipairs(fields) do
@@ -9,21 +9,24 @@ for _,field in ipairs(fields) do
     assert(not sequence[spec.rank] and warehouse.dynamicSpawn)
     sequence[spec.rank]=field.id
     warehouse.coalition=spec.owner
-    if warehouse.dynamicSpawn then
-        assert(warehouse.unlimitedAircrafts and not next(warehouse.aircrafts),
-            "Dynamic airfield must allow all aircraft: "..field.name)
-    end
+    assert(warehouse.unlimitedAircrafts and not next(warehouse.aircrafts),
+        "Dynamic airfield must allow all aircraft: "..field.name)
 end
 assert(#sequence==21)
+-- Prevent an outdated generated fleet from parking on an enemy airfield.
+for side,owner in ipairs({"RED","BLUE"}) do
+    for _,batch in ipairs(data.airspace.fleet[side]) do
+        assert(config[batch.site].owner==owner, "Invalid "..owner.." home field: "..batch.site)
+    end
+end
 for _,side in ipairs({"blue","red"}) do
     for _,nation in ipairs(m.coalition[side].country) do
-        nation.ship=data[nation.name.."-ship"]
         -- DCS creates player aircraft at the selected airport or ship.
         nation.plane={group={}}
-        if nation.ship then
-            local id = nation.ship.group[1].units[1].unitId
-            data.warehouses.warehouses[id] = assert(data.carrierWarehouses[id])
-            route(nation, scenario.weather.wind.atGround.dir)
+        local spec=data[nation.name.."-ship"]
+        if spec then
+            nation.ship=buildShip(spec,data.radios.carrier[side])
+            data.warehouses.warehouses[spec.id]=assert(data.carrierWarehouses[spec.id])
         end
     end
 end
@@ -46,7 +49,13 @@ local options={difficulty=difficulty,miscellaneous={
     f5_nearest_ac=false,f11_free_camera=false,f10_awacs=true,
 }}
 local brief=data.brief
-brief.DictKey_descriptionText_2=brief.DictKey_descriptionText_2.."\n\n五、本局天气与时间\n"..
+for _,id in ipairs(sequence) do
+    if config[id].owner=="BLUE" then
+        local f=airports[id]
+        brief.DictKey_descriptionText_2=brief.DictKey_descriptionText_2.."\n"..f.zh.."　"..f.vhf.." / "..f.uhf
+    end
+end
+brief.DictKey_descriptionText_2=brief.DictKey_descriptionText_2.."\n\n八、本局天气与时间\n"..
     table.concat({scenario.clock,scenario.summary,scenario.note},"\n")
 local info={}
 for _,k in ipairs({"start","clock","log","summary","note"}) do info[k]=scenario[k] end

@@ -42,7 +42,7 @@ do
         end
         return false
     end
-    -- A return stand stays reserved across the entire sortie. Dynamic player
+    -- Only parked, departing and terminal aircraft hold stands. Dynamic player
     -- spawns are controlled by DCS, so always recheck its live availability.
     local function parking(s,big,flight,now)
         local stands,locks={},{}
@@ -55,6 +55,7 @@ do
             local id,pos,k=slot.Term_Index,slot.vTerminalPos,slot.Term_Type
             local closed=s.shelters[id] and s.shelters[id].lost
             if id and pos and Airspace.fixedWing(k) and not locks[id] and not s.reserved[id]
+                and not (s.playerParking and s.playerParking[id])
                 and not closed then
                 local wide=large(s,pos)
                 if not big or k==104 then
@@ -63,7 +64,7 @@ do
                     if big then rank=rank+(wide and 0 or 300000)
                     else rank=rank+(wide and 300000 or k==68 and 0 or k==72 and 100000 or 200000) end
                     if flight and flight.parkingBase==s and flight.stands[id] then rank=-1 end
-                    stands[#stands+1]={id=id,pos=pos,rank=rank}
+                    stands[#stands+1]={id=id,pos=pos,rank=rank,kind=k,heavy=wide}
                 end
             end
         end
@@ -72,6 +73,15 @@ do
             return a.rank<b.rank
         end)
         return stands
+    end
+    function AirOps.playerOptions(s)
+        local options={}
+        for _,slot in ipairs(parking(s,false)) do
+            if not s.shelters[slot.id] and not Airspace.onRunway(s,slot.pos) then
+                options[#options+1]=slot
+            end
+        end
+        return options
     end
     local function reserveStands(f,s,stands,n)
         f.parkingBase,f.stands=s,{}
@@ -102,7 +112,7 @@ do
             end
             local stand=stands[i]
             u.x,u.y,u.alt,u.speed=stand.pos.x,stand.pos.z,stand.pos.y,0
-            u.parking,u.parking_landing=stand.id,stand.id
+            u.parking,u.parking_landing=stand.id,nil
             u.heading,u.psi=0,0
         end
         local p=stands[1].pos
@@ -196,8 +206,15 @@ do
             end
             f.phase="机位等待放行"
             if Airspace.busy(s,now,nil,f) then return true end
-            for other in AirTasking.active() do
-                if other.base==s and other.staged and other.ticket and other.ticket<f.ticket then return true end
+            if not f.training then
+                -- Reserve only the brief controller initialization window.
+                -- Once assigned, the pair jumps older AI tickets at this field.
+                local pending=AirTasking.fleet and AirTasking.fleet.training()
+                if pending and pending.base==s and now-pending.born<5 then return true end
+                for other in AirTasking.active() do
+                    if other.base==s and other.staged and other.ticket
+                        and (other.training or other.ticket<f.ticket) then return true end
+                end
             end
             local ctrl=f.group:getController()
             local ok,err=false,"controller unavailable"
@@ -223,19 +240,7 @@ do
         if not AirOps.available(s,f.owner) then return end
         local stands=parking(s,f.big,f)
         if #stands<f.airCount then return end
-        if s==f.base then
-            -- Native parking_landing cannot be retargeted in flight. Prefer
-            -- an alternate to sending AI back to a player's occupied stand.
-            local free={}
-            for _,slot in ipairs(stands) do free[slot.id]=slot end
-            for _,u in ipairs(AirOps.members(f)) do
-                if u:isExist() and u:inAir() and u.getName then
-                    local stand=f.originStands[u:getName()]
-                    if stand and not free[stand] then return stands,true end
-                end
-            end
-        end
-        return stands,false
+        return stands
     end
     local arrivalSerial=0
     -- Barksdale AFBI 11-250 4.1.2 is a simulation reference for the visual
@@ -284,16 +289,15 @@ do
         local ctrl=f.group:getController()
         if not ctrl then return end
         local emergency=f.health<0.75 or f.fuel<0.15
-        local dest,spots,reassigned,best=nil,nil,nil,math.huge
+        local dest,spots,best=nil,nil,math.huge
         for _,s in pairs(bases) do
             local d=AirOps.distance(pos,s.base:getPoint())
             if not emergency and s==f.base then d=0 end
             if d<best then
-                local free,occupied=suitable(f,s)
+                local free=suitable(f,s)
                 if free then
-                    if occupied then d=d+65000 end
                     if emergency and Airspace.busy(s,now,f) then d=d+65000 end
-                    if d<best then dest,spots,reassigned,best=s,free,occupied,d end
+                    if d<best then dest,spots,best=s,free,d end
                 end
             end
         end
@@ -309,7 +313,8 @@ do
             p.name=name
             route[#route+1]=p
         end
-        f.dest,f.approach,f.holding,f.reassigned=dest,nil,nil,reassigned
+        f.dest,f.approach,f.holding=dest,nil,nil
+        f.parkingBase,f.stands=nil,{}
         if wait then
             local orbit=Airspace.hold(field,f)
             local a,b=orbit.params.point,orbit.params.point2
@@ -320,7 +325,6 @@ do
         else
             local a=dest.base:getPoint()
             local _,_,initial,intercept=Airspace.gates(dest)
-            reserveStands(f,dest,spots,f.airCount)
             if far then
                 -- Keep long transits out of the runway queue. Re-evaluate
                 -- availability and parking at the terminal area boundary.
@@ -328,6 +332,7 @@ do
                 local x,z=a.x+(pos.x-a.x)*50000/d,a.z+(pos.z-a.z)*50000/d
                 add({x=x,y=z,alt=math.max(3900,AirOps.floorMSL(x,z,1200))},"RTB",175)
             else
+                reserveStands(f,dest,spots,f.airCount)
                 f.approach=dest
             end
             if not emergency then
@@ -378,7 +383,13 @@ do
         local m=f.ground[key]
         if not m then m={since=f.started or now,p=p}; f.ground[key]=m end
         if u:inAir() then
-            if not m.flew and not f.departed then Airspace.liftoff(f.base,f,m,u,now) end
+            if not m.flew and not f.departed then
+                Airspace.liftoff(f.base,f,m,u,now)
+                if not f.approach and f.parkingBase==f.base then
+                    local origin=f.originStands[key]
+                    if origin then f.stands[origin]=nil end
+                end
+            end
             m.flew,m.since,m.p=true,now,p
             return "air"
         end
@@ -489,8 +500,9 @@ do
                 if not recheck and f.approach and dist>20000 and air==n then
                     -- Recheck parking before handing off to native final.
                     -- Do not reset an approach once inside the final gate.
-                    local available,occupied=suitable(f,f.dest)
-                    recheck=not available or (occupied and not f.reassigned)
+                    local available=suitable(f,f.dest)
+                    recheck=not available
+                    if available then reserveStands(f,f.dest,available,air) end
                     if f.overhead and not canBreak(f,f.dest,now) then recheck=true end
                 end
                 if recheck or (not f.approach and dist<=65000) then

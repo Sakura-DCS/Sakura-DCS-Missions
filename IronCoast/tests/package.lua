@@ -29,15 +29,32 @@ assert(not script:find("Hangar B",1,true) and not script:find("HangarTemplates",
 assert(not missionText:find("Hangar B",1,true) and not missionText:find("angar_b",1,true))
 assert(not script:find("IronCoastCheckSpawns",1,true))
 for side=1,2 do
-    local total=0
-    for _,batch in ipairs(plan.fleet[side]) do total=total+batch.size end
+    local total,training=0,0
+    for _,batch in ipairs(plan.fleet[side]) do
+        assert(warehouses.airports[batch.site].coalition==(side==2 and "BLUE" or "RED"))
+        total=total+batch.size
+        if batch.training then
+            assert(batch.kind=="FA-18C_hornet" and batch.size==2 and batch.site==29 and batch.role=="Sweep")
+            training=training+1
+        end
+    end
+    assert(training==(side==2 and 1 or 0))
     assert(#plan.fleet[side]==37 and total==50)
 end
 assert(plan.separation.runway==1828.8 and plan.separation.cwt["E-3A"]=="D")
 assert(plan.separation.wake.D.C.full==120 and plan.separation.wake.C.T.intersection==180)
-assert(not brief:match("{%a+}"))
+local blueTask=assert(dictionary.DictKey_descriptionBlueTask_3)
+for _,text in ipairs({brief,blueTask}) do
+    assert(not text:match("{%a+}"))
+    for _,term in ipairs({"6 公里","60 秒","41Y SHL","42Y TEX","74X STN","ICLS 11",
+        "Carrier Status","Request Carrier Recovery","Recovery open"}) do
+        assert(text:find(term,1,true),term)
+    end
+end
+assert(brief:find("八、本局天气与时间",1,true))
 for _,role in ipairs({"awacs","drogue","boom","carrier"}) do
     assert(brief:find(string.format("%.3f AM",radio[role].blue),1,true))
+    assert(blueTask:find(string.format("%.3f MHz AM",radio[role].blue),1,true))
 end
 local count,legs,minDist=0,0,math.huge
 local stennis=assert(warehouses.warehouses[501])
@@ -47,7 +64,9 @@ for i=12,32 do
     local a=fields[i]
     local wh=warehouses.airports[i]
     assert(wh.allowHotStart and wh.unlimitedAircrafts and not next(wh.aircrafts))
-    assert(wh.dynamicSpawn and wh.coalition==((i>=29 and i<=31) and "BLUE" or "RED"))
+    assert(wh.dynamicSpawn and wh.coalition==((i==18 or (i>=20 and i<=25) or i>=29) and "BLUE" or "RED"))
+    local tower=a.zh.."　"..a.vhf.." / "..a.uhf
+    assert((brief:find(tower,1,true)~=nil)==(wh.coalition=="BLUE"),tower)
     count=count+#stands[i]
     for j=12,32 do
         if i~=j then

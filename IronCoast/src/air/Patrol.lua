@@ -11,24 +11,41 @@ do
 
     -- Select the front-facing sector calculated by the Rust planner, then
     -- account for live wind and terrain across both ends and the straight leg.
-    local function sectorAxis(site)
+    local function nearestEnemy(site)
         local c=site.base:getPoint()
         local enemy,nearest=nil,math.huge
         for _,other in pairs(fields) do
             if other.owner~=site.owner then
                 local d=distance2(c,other.base:getPoint())
-                if d<nearest then enemy,nearest=other.id,d end
+                if d<nearest or (d==nearest and other.id<enemy.id) then enemy,nearest=other,d end
             end
         end
-        return Sectors[site.id].bearings[enemy] or 0
+        return enemy,nearest
     end
+    local function sectorAxis(site)
+        local enemy=nearestEnemy(site)
+        return enemy and Sectors[site.id].bearings[enemy.id] or 0
+    end
+    -- Tbilisi's three bases share one approach sector. Give the first
+    -- two patrols separate north and west lanes and Vaziani a cross-leg.
+    -- Start offsets in metres from each runway (north, east, grid degrees).
+    local lanes={
+        [29]={north=27000, east=-12000, heading=337},
+        [30]={north=5000, east=-29000, heading=275},
+        [31]={north=22000, east=-52000, heading=27},
+    }
     local function profile(site)
         local c=site.base:getPoint()
         local sector=Sectors[site.id]
-        local axis=sectorAxis(site)
-        local angle=axis+math.pi/2
+        local lane=site.owner==coalition.side.BLUE and lanes[site.id]
+        local angle=lane and math.rad(lane.heading) or sectorAxis(site)+math.pi/2
         local dx,dy=math.cos(angle),math.sin(angle)
-        local cx,cy=c.x+Sectors.offset*math.cos(axis),c.z+Sectors.offset*math.sin(axis)
+        local cx,cy
+        if lane then
+            cx,cy=c.x+lane.north+Sectors.halfLeg*dx,c.z+lane.east+Sectors.halfLeg*dy
+        else
+            cx,cy=c.x+Sectors.offset*dy,c.z-Sectors.offset*dx
+        end
         local function along(m) return {x=cx+m*dx,y=cy+m*dy} end
         local a,b=along(-Sectors.halfLeg),along(Sectors.halfLeg)
         local alt=math.floor(0.3048*(14000+2000*sector.layer)+0.5)
@@ -178,16 +195,19 @@ do
         start.join=rules
         return {AirOps.point(a.x,a.y,alt,speed,{orbit}),AirOps.point(b.x,b.y,alt,speed)},start,center,radius
     end
+    local function taskParked(f,enemy,now)
+        local _,_,center,radius=missionPlan(f.base,enemy,f.role,f.kind)
+        f.target,f.center,f.radius=f.role=="Watch" and f.base or enemy,center,radius
+        f.nextScan,f.redirect=now+15,true
+        return f
+    end
     local function dispatch(site,enemy,n,role,now,kind,slot,replacing)
         local fleet=AirTasking.fleet
         if fleet then
             local f=fleet.take(fleet.pick(site,role,n,kind),role)
             if not f then return end
             if replacing then fleet.standDown(replacing) end
-            local _,_,center,radius=missionPlan(site,enemy,role,f.kind)
-            f.target,f.center,f.radius=role=="Watch" and site or enemy,center,radius
-            f.nextScan,f.redirect=now+15,true
-            return f
+            return taskParked(f,enemy,now)
         end
         local blue=site.owner==coalition.side.BLUE
         local watch,intercept=role=="Watch",role=="Intercept"
@@ -334,6 +354,25 @@ do
         if reason then AirOps.rtb(f,reason,now) end
         return true
     end
+    -- This pair has its own sortie slot. Poll it before all normal departures,
+    -- including on the first tick after both airframes finish servicing.
+    function Patrol.training(now)
+        local fleet=AirTasking.fleet
+        local flights=commands[coalition.side.BLUE].flights
+        local f=flights.training
+        if not f then
+            f=fleet.training()
+            if not f or now-f.born<5 then return end
+            local enemy,range2=nearestEnemy(f.base)
+            if not enemy or range2>=300000^2 then return end
+            if not fleet.take(f,"Sweep") then return end
+            f.orderAt=now
+            flights.training=taskParked(f,enemy,now)
+            AirOps.log(f.name.." training priority count="..f.count.." "..f.base.name)
+        end
+        if not maintain(f,now) then flights.training=nil end
+    end
+
     -- Price all viable routes. Each objective can receive one flight of each
     -- role. A failed parking request falls through to another departure field.
     local function assign(side,r,now)
@@ -344,7 +383,7 @@ do
         for i,f in pairs(r.flights) do
             if not f.reason and not f.landed then
                 used[f.role..f.target.id]=true
-                active[f.role]=active[f.role]+1
+                if not f.training then active[f.role]=active[f.role]+1 end
                 if f.staged and f.role=="Intercept" and not f.ticket and not alertTarget(f) then
                     relocate={flight=f,index=i}
                 end
@@ -446,7 +485,7 @@ do
         for side=1,2 do
             local r=commands[side]
             for i,f in pairs(r.flights) do
-                if not maintain(f,now) then
+                if not f.training and not maintain(f,now) then
                     r.flights[i]=nil
                     r.ready[f.key]=now+(f.lost and 0 or 90)
                 end

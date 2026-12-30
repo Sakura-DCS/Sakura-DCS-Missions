@@ -153,6 +153,8 @@ do
         {"防空巡逻航线与高度",sectors},
         {"预警机值班与频率",function() return Awacs.report(BLUE) end},
         {"加油区与值班机",function() return Awacs.tankers(BLUE) end},
+        {"Carrier Status",function() return Carrier.report(BLUE) end},
+        {"Request Carrier Recovery",function() return Carrier.request(BLUE) end},
     }
     local function query(request)
         local menu=request.menu
