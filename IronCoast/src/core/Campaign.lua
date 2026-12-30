@@ -61,7 +61,6 @@ local function tick(now)
     Fleet.sync()
     syncAirfields()
     Convoy.dispatchPending(now)
-    AirportLife.update(fields,points,now)
     if not winner and redFields == 0 then
         winner = BLUE
         act.setUserFlag(900, 1)
@@ -80,11 +79,9 @@ end
 env.info("[Coastline] ready: " .. MissionTitle .. ", blue co-op, 21 fields, two carriers")
 env.info("[Coastline] weather " .. Scenario.log)
 timer.scheduleFunction(run, nil, run(nil, timer.getTime()))
--- Remove stand objects promptly on first motion, independently of the campaign tick.
+-- Update parking guidance once a second after landing.
 timer.scheduleFunction(function(_,now)
     local safe,err=pcall(Parking.update,fields,launches,now)
     if not safe then env.warning("[IronParking] "..tostring(err)) end
-    local ok,why=pcall(StandCrew.update,fields,launches,now)
-    if not ok then env.warning("[StandCrew] "..tostring(why)) end
     return now+1
 end,nil,timer.getTime()+1)

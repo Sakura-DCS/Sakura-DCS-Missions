@@ -63,6 +63,4 @@ For the campaign radio menu, press the radio transmit key first, then choose **F
 
 ## Back on the ground
 
-Near an open Blue airfield you may see sentries, foot patrols or a patrol truck. They move aside or leave if space runs short or an aircraft comes close.
-
-After you clear the runway in a fixed-wing aircraft, the mission can give you a bearing and distance to a parking spot. Park an F-14A, F-14B or F/A-18C on a suitable open stand and you may see technicians and equipment. For external power or air, use the DCS ground crew menu.
+After you clear the runway in a fixed-wing aircraft, you receive one notice per assignment. Look up the stand number on the stock kneeboard chart. Use the F10 marker if the chart omits individual stands or the number is unavailable. For external power or air, use the DCS ground crew menu.

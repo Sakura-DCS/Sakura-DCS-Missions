@@ -21,7 +21,7 @@ do
             r.mark=nil
         end
         removeGuide(r)
-        r.slot,r.nextText,r.check=nil,nil,nil
+        r.slot,r.check=nil,nil
     end
     local function clear(p,radius,category,ignore)
         local ok=true
@@ -82,10 +82,12 @@ do
                 s.playerParking=s.playerParking or {}
                 s.playerParking[slot.id]=r
                 r.slot,r.check=slot,now+5
+                local number=StandNumbers.lookup(s.id,slot.pos)
+                say(r,number and ("已分配机位 "..number.."。") or "已分配机位，请查看 F10 地图标记。",8)
                 local group=r.unit:getGroup()
                 if group and trigger.action.markToGroup then
                     nextMark=nextMark+1
-                    local text=s.label.." | "..r.unit:getPlayerName().." → "..slot.id
+                    local text=s.label.." | "..r.unit:getPlayerName().." → "..(number or "停机位")
                     if pcall(trigger.action.markToGroup,nextMark,text,slot.pos,group:getID(),true,"") then
                         r.mark=nextMark
                     end
@@ -146,37 +148,11 @@ do
         local axis=u:getPosition().x
         local x,z=goal.x-p.x,goal.z-p.z
         local along,side=x*axis.x+z*axis.z,z*axis.x-x*axis.z
-        local label="机位 "..r.slot.id.." | "
         if d<=2 and speed<0.15 then
-            say(r,label.."已停稳，距机位中心 "..string.format("%.1f 米。",d),6)
             removeGuide(r)
             if r.mark then pcall(trigger.action.removeMark,r.mark) r.mark=nil end
             r.parked=true
             return true
-        end
-        if now>=(r.nextText or 0) or (d<=35 and not r.final) then
-            local text,interval
-            if d>35 then
-                local angle=math.deg(math.atan2(side,along))
-                text=string.format("目标在%s %.0f°，直线 %.0f 米。请沿滑行道行驶。",
-                    angle<0 and "左侧" or "右侧",math.abs(angle),d)
-                interval=8
-            elseif d<=2 then
-                text="停止！已到机位中心附近。"
-                interval=1
-            elseif along<0 then
-                text=string.format("目标在机后 %.1f 米，请停稳并重新确认位置。",d)
-                interval=2
-            else
-                local lateral=math.abs(side)<0.6 and "已对正" or
-                    string.format("目标偏%s %.1f 米",side<0 and "左" or "右",math.abs(side))
-                text=string.format("%s，前方 %.1f 米%s",lateral,along,
-                    (speed>3 or d<8) and "，减速准备停车" or "")
-                interval=1
-            end
-            r.final=d<=35
-            say(r,label..text,interval)
-            r.nextText=now+interval
         end
         marshal(r,p,along,side,d,speed,now)
         return true

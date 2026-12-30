@@ -4,6 +4,15 @@ HeavyStands={}
 Sectors=dofile("data/airspace.lua")
 Airspace=module("Airspace")
 AirOps=module("AirOps")
+StandNumbers=module("StandNumbers")
+assert(StandNumbers.lookup(22,{x=-356069.625,z=618234.9375})=="06")
+assert(StandNumbers.lookup(29,{x=-315166.34375,z=897212.5})=="36")
+assert(not StandNumbers.lookup(22,{x=-315166.34375,z=897212.5}))
+local lookup=StandNumbers.lookup
+StandNumbers.lookup=function(field,pos)
+    if pos.x==0 then return lookup(field,{x=-315166.34375,z=897212.5}) end
+    if pos.x==420 then return "09" end
+end
 local Parking=module("Parking")
 local site={id=29,name="test",label="测试",owner=2,base={},reserved={[1]=true},shelters={[4]={}},stands={},
     strips={{p={x=0,z=0},dx=1,dz=0,length=2000,width=45}}}
@@ -22,7 +31,7 @@ local msgs,marks,guides,traffic={},{},{},nil
 env={warning=error,info=function() end}
 trigger={action={
     outTextForUnit=function(id,text) msgs[id]=text end,
-    markToGroup=function(index,text,pos,group) marks[index]=group end,
+    markToGroup=function(index,text,pos,group) marks[index]=text end,
     removeMark=function(index) marks[index]=nil end}}
 Unit={Category={AIRPLANE=0}}
 Object={Category={UNIT=1,SCENERY=2,STATIC=3}}
@@ -64,10 +73,12 @@ tick(1)
 assert(not next(msgs))
 a.pos.z=100
 tick(2)
-assert(site.playerParking[0].key==1 and msgs[1]:find("机位 0") and not msgs[3])
+assert(site.playerParking[0].key==1 and msgs[1]:find("机位 36") and not msgs[3])
+assert(marks[7810001]:find("pilot1 → 36"))
+msgs[1]=nil
 b.pos.z=100
 tick(3)
-assert(site.playerParking[3].key==2)
+assert(site.playerParking[3].key==2 and msgs[2]:find("F10") and marks[7810002]:find("→ 停机位"))
 -- Only bay 0 is reported free by DCS. The actual AI staging path must refuse it.
 local all=slots
 slots={all[1]}
@@ -76,22 +87,22 @@ assert(not AirOps.stage(site,2,2,data,false,3) and not data.uncontrolled)
 slots=all
 a.pos.z=275
 tick(4)
-assert(#guides==1 and msgs[1]:find("25.0"))
+assert(#guides==1 and not msgs[1])
 traffic=35
 tick(5)
 assert(guides[1].gone and site.playerParking[0])
 traffic=nil
 a.pos.x=3
 tick(6)
-assert(msgs[1]:find("右 3.0"))
+assert(not msgs[1])
 a.pos.x,a.pos.z,a.speed=0,299,0
 tick(7)
-assert(msgs[1]:find("已停稳") and site.playerParking[0].parked)
+assert(not msgs[1] and site.playerParking[0].parked)
 slots={all[7]}
 tick(9)
 assert(not site.playerParking[3] and msgs[2]:find("冲突"))
 tick(16)
-assert(site.playerParking[6].key==2)
+assert(site.playerParking[6].key==2 and msgs[2]:find("机位 09") and marks[7810003]:find("→ 09"))
 flights[2]=nil
 tick(17)
 assert(not site.playerParking[6] and not next(marks))
@@ -105,4 +116,4 @@ tick(20)
 assert(site.playerParking[6])
 tick(930)
 assert(not next(site.playerParking) and not next(marks))
-print("PASS: runway exit, live AI, released origin, two pilots, traffic, lateral cues, reallocation and timeout")
+print("PASS: runway exit, live AI, released origin, two pilots, traffic, silent taxi and stop, reallocation and timeout")

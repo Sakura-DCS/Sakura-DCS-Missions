@@ -28,6 +28,10 @@ local brief=dictionary.DictKey_descriptionText_2
 assert(not script:find("Hangar B",1,true) and not script:find("HangarTemplates",1,true))
 assert(not missionText:find("Hangar B",1,true) and not missionText:find("angar_b",1,true))
 assert(not script:find("IronCoastCheckSpawns",1,true))
+-- Decorative airport patrols and stand equipment must stay out of the mission.
+for _,name in ipairs({"Iron-Life-", "Iron-Stand-", "AM32a-60_01", "Soldier M4"}) do
+    assert(not script:find(name,1,true) and not missionText:find(name,1,true),name)
+end
 for side=1,2 do
     local total,training=0,0
     for _,batch in ipairs(plan.fleet[side]) do
