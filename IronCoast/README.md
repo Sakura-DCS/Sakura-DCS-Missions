@@ -1,61 +1,68 @@
-# Operation Iron Coast 战役说明
+# Operation Iron Coast
 
-高加索战区，建议 2 至 5 人合作，也可以独自出击。玩家加入蓝方，对抗红方 AI。开局蓝方控制 11 座机场，红方控制 10 座。**蓝方夺取剩余 10 座机场，控制全部 21 座机场后获胜。**
+**English** · [简体中文](README.zh-CN.md)
 
-## 从哪里出发
+[Flight reference (Chinese)](FLIGHT.md) · [Tactical map](https://dcs.romimax.com/tactical) · [Build and host the mission](../README.md#building-and-hosting-iron-coast)
 
-选择蓝方动态出生，在开放的友方机场或斯坦尼斯号上选择飞机，可冷启动或热启动。可用机型取决于你拥有的模块、起降条件和空闲机位。玩家可以驾驶固定翼飞机或直升机，不能接管停在机坪上的 AI 飞机。
+Iron Coast is a co-op campaign on the DCS World Caucasus map. You can fly solo, though we recommend 2–5 players. Everyone flies for Blue against Red AI. Blue owns 11 airfields at the start. **Capture the other 10 to win.**
 
-蓝方开局机场按位置分为四组。
+## Where to start
 
-- 第比利斯周边有洛奇尼、索甘卢格和瓦济亚尼。
-- 西部有库塔伊西、塞纳基、科布列季和巴统。
-- 黑海沿岸还有苏呼米、古达乌塔和索契。
-- 北线可从别斯兰出发，附近的红方机场有莫兹多克和纳尔奇克。
+Choose dynamic spawn on Blue, then pick an open airfield or USS Stennis. You can start cold or hot. The aircraft list depends on the modules you own, the available slots and where you plan to take off. You can fly planes or helicopters. Parked AI aircraft stay under AI control.
 
-红方还控制矿水城、迈科普、克拉斯诺达尔中央、克拉斯诺达尔东、克雷姆斯克、格连吉克、新罗西斯克和阿纳帕。
+| Area | Blue airfields at the start |
+| --- | --- |
+| Tbilisi | Tbilisi-Lochini, Soganlug, Vaziani |
+| West | Kutaisi, Senaki, Kobuleti, Batumi |
+| Black Sea coast | Sukhumi, Gudauta, Sochi |
+| North | Beslan |
 
-战役没有固定进攻顺序。你可以巡逻、护航、截击增援车队，或直接攻击任意红方机场。多人可以分头争夺不同机场，各场独立计时。
+Mozdok and Nalchik are the two Red fields near Beslan. Red also holds Mineralnye Vody, Maykop, Krasnodar-Center, Krasnodar-Pashkovsky, Krymsk, Gelendzhik, Novorossiysk and Anapa.
 
-## 怎样夺取一座机场
+There’s no fixed order. You can fly patrols, escort a wingman or intercept a convoy while someone else works on an airfield. Each field has its own timer, so two flights can capture different fields at the same time.
 
-1. **侦察并压制防空。** 每座机场有 3 辆常驻防空车。蓝方玩家进入红方机场 25 公里范围，或该场跑道、机库受损或防空车被毁时，守方会动员 4 至 7 辆地面车辆。
-2. **截断增援。** 守方会向附近有公路相连的友场请求一支 6 车增援队。途中损失的车辆不会补充。进入机场中心 6 公里范围的每辆援军都算守军。
-3. **清除剩余守军和本场巡逻机。** 防空车、地面守军和已进场的援军全部清除后，该场暂停补充巡逻机。还要清除该场仍在执行任务的防空巡逻队。其他机场派来的拦截机仍可能攻击你，但不计入本场占领条件。
-4. **守住机场中心周围 6 公里，连续 60 秒。** 范围内必须始终有至少一架蓝方玩家飞机。可以在空中盘旋，也可以落地。所有玩家离开、红方援军进场或本场重新出现守备力量，都会使该场计时归零。
+## Taking an airfield
 
-单人进攻时，可以先清理地面目标，沿增援方向检查公路，再回来压制本场巡逻机。进入占领阶段后，尽量在圈内完成转弯。若计时迟迟不开始，先检查场内是否还有防空车、增援车辆或本场巡逻机。
+1. Each field starts with three air defence vehicles. The garrison sends out four to seven vehicles when a Blue player comes within 25 km, the runway or a shelter takes damage, or an air defence vehicle is destroyed.
+2. A nearby Red field with a road connection can send six vehicles. The convoy gets no replacements on the way. Every vehicle that reaches the 6 km circle around the airfield counts as a defender.
+3. Clear the air defences, garrison and any reinforcements inside the circle. The field stops launching new patrols, but you still have to clear its own fighters already on patrol. Interceptors from other fields can engage you without blocking the capture.
+4. Keep at least one Blue player aircraft within **6 km of the centre for 60 consecutive seconds**. You can orbit or land. The timer resets if the last Blue player leaves the circle or any defenders return.
 
-## 攻占后有什么变化
+If the timer won’t start, check the approach roads and look for a surviving air defence vehicle or a fighter from that field. When flying solo, keep your turns inside the circle until the capture message appears.
 
-接管成功后，跑道重新开放，蓝方可从当地动态出生。蓝方重新部署防空，并尝试从附近友场派出 6 辆驻军车。下一次出击可以直接从新机场起飞。
+## After capture
 
-原守方留在地面、正在当地整备或等待安置的战役飞机计入损失。已升空的飞机可以改降其他友场。机场易主不会恢复已损毁的机库，也不会凭空增加飞机。
+The runway reopens and you can spawn at the new field. Blue deploys air defences and tries to bring in six vehicles from a nearby friendly field.
 
-## 轰炸跑道和机库有什么用
+Red loses the campaign aircraft still on the ground at that field, including those in turnaround or waiting for a parking spot. Airborne aircraft can divert. Capturing a field leaves destroyed shelters out of service and adds no new aircraft to the fleet.
 
-跑道有 1,200 点耐久。归零后，该场暂停放行 AI。最后一次有效命中后经过 15 分钟，跑道修复。摧毁跑道可以争取时间，单靠封锁跑道无法占领机场。
+## Runways and shelters
 
-每座加固机库有 250 点耐久。被毁后，对应的 AI 机位本局停用。只有命中时仍停在库内的战役飞机才计入机库损失。炸空库不会扣除已滑走或已起飞的飞机。露天停机的损伤和残骸由 DCS 处理。
+The runways at each field share 1,200 hit points. At zero, the field stops launching AI aircraft. Repairs finish 15 minutes after the last valid hit. You still have to meet the capture conditions to take the field.
 
-## 双方空中兵力
+Each hardened shelter has 250 hit points. Once destroyed, its AI parking spot stays out of service for the rest of the mission. If an aircraft has already taxied out, destroying its empty shelter won’t cost the team that aircraft. DCS handles damage and wreckage on open stands.
 
-双方开局各有 50 架 AI 飞机，其中制空 28 架、对地 16 架、支援 6 架。玩家不占用这 50 架的编制。被击毁或被俘的飞机本局不会补充，正常返场的飞机整备后可以再次出动。
+## AI aircraft
 
-蓝方有 16 架 F-16C、10 架 F-15C、8 架 F/A-18C、2 架 F-14B 和 8 架 A-10A。支援机包括 E-3A、KC135MPRS 和 KC-135 各 2 架，优先部署在第比利斯洛奇尼。
+Each side starts with 50 AI aircraft, separate from player slots. Of those, 28 fly air-to-air missions, 16 attack ground targets and six provide support. Aircraft that return can fly again after servicing. Losses and captures are permanent for that round.
 
-红方有 Su-27 和 MiG-29S 各 12 架，Su-33、Su-24M 和 Su-34 各 4 架，另有 8 架 Su-25T。支援机包括 A-50、IL-78M 和 KC-135 各 2 架。预警机优先部署在莫兹多克，加油机优先部署在阿纳帕。
+| Side | Combat aircraft | Support aircraft |
+| --- | --- | --- |
+| Blue | 16 F-16C, 10 F-15C, 8 F/A-18C, 2 F-14B, 8 A-10A | 2 E-3A, 2 KC-135 MPRS, 2 KC-135 |
+| Red | 12 Su-27, 12 MiG-29S, 4 Su-33, 4 Su-24M, 4 Su-34, 8 Su-25T | 2 A-50, 2 IL-78M, 2 KC-135 |
 
-双方的防空巡逻优先保护靠近敌方的机场，每方同时最多安排 2 架本场巡逻机。发现威胁后，附近机场还可能派出拦截机。对地编队自行搜索敌方地面单位，玩家需要自行决定是否攻击跑道或机库。
+Blue support aircraft use Tbilisi-Lochini when space allows. Red normally bases its A-50s at Mozdok and its tankers at Anapa.
 
-## 怎么了解空情
+Each side assigns up to two aircraft at a time to local airfield patrols, giving priority to fields near the front. Other fields can send interceptors. AI ground attack flights look for enemy ground units. Players decide whether to hit runways or shelters.
 
-F2 可查看本机和友机。直接按 F10 打开地图，地图只显示友军。敌情需要通过机载雷达、预警机或机型支持的数据链获取。
+## Finding contacts and calling support
 
-先用电台通话键打开通信菜单，再选 F10 其他，进入「机场与空中管制」。这里可以查询友机、巡逻航线、预警机和加油机，也能查看航母状态、请求迎风回收。起降许可仍由 DCS 塔台发出。
+**F2** shows your aircraft and friendlies. **F10** opens the map, which shows friendly units only. Use your radar, AWACS or your aircraft’s data link to find enemy contacts.
 
-## 机场地面活动
+For the campaign radio menu, press the radio transmit key first, then choose **F10 Other → 机场与空中管制** (airfield and air traffic control). You can check nearby traffic, patrol routes, AWACS and tanker availability. Use **Carrier Status** to check the ship and **Request Carrier Recovery** to request a turn into the wind. Contact DCS ATC for takeoff and landing clearance.
 
-玩家接近开放的蓝方机场时，可能看到哨兵、步行巡逻兵和巡逻卡车。地面空间不足或有飞机靠近时，这些单位会避让或撤收。
+## Back on the ground
 
-固定翼飞机落地脱离跑道后，可获得机位方向和距离提示。F-14A、F-14B 和 F/A-18C 在合适的露天机位停稳后，可能出现技术员和保障设备。地勤模型仅作展示，外电和压缩空气仍需通过原生地勤菜单申请。
+Near an open Blue airfield you may see sentries, foot patrols or a patrol truck. They move aside or leave if space runs short or an aircraft comes close.
+
+After you clear the runway in a fixed-wing aircraft, the mission can give you a bearing and distance to a parking spot. Park an F-14A, F-14B or F/A-18C on a suitable open stand and you may see technicians and equipment. For external power or air, use the DCS ground crew menu.
